@@ -1,0 +1,798 @@
+@file:When(BuildTarget.IS_TEST)
+
+import core.math
+import std.testing
+
+fun AssertClose(t: ^testing.Test, actual: F64, expected: F64, tol: F64, msg: String) {
+	t.Assert(math.Abs(actual - expected) <= tol, msg)
+}
+
+@Test
+fun TestVectorOperations(t: ^testing.Test) {
+	let z = Vector.Zeros(4)
+	t.Equal(z.Len(), 4)
+	AssertClose(t, z.Sum(), 0.0, 1e-15, "zeros sum")
+
+	let o = Vector.Ones(5)
+	t.Equal(o.Len(), 5)
+	AssertClose(t, o.Sum(), 5.0, 1e-15, "ones sum")
+
+	let lin = Vector.Linspace(0.0, 1.0, 5)
+	t.Assert(lin.ApproxEq(Vector.New([0.0, 0.25, 0.5, 0.75, 1.0]), 1e-15), "linspace 5 points")
+	let linSingle = Vector.Linspace(3.5, 9.0, 1)
+	t.Assert(linSingle.ApproxEq(Vector.New([3.5]), 1e-15), "linspace single point")
+
+	let ar1 = Vector.Arange(0.1, 0.4, 0.1)
+	t.Assert(ar1.ApproxEq(Vector.New([0.1, 0.2, 0.3]), 1e-15), "arange 0.1..0.4 step 0.1")
+	let arNeg = Vector.Arange(5.0, 0.0, -2.0)
+	t.Assert(arNeg.ApproxEq(Vector.New([5.0, 3.0, 1.0]), 1e-15), "arange negative step")
+
+	var v = Vector.New([3.0, -4.0, 12.0])
+	AssertClose(t, v.NormL1(), 19.0, 1e-15, "L1 norm")
+	AssertClose(t, v.NormL2(), 13.0, 1e-14, "L2 norm of (3, -4, 12)")
+	AssertClose(t, v.NormInf(), 12.0, 1e-15, "L_inf norm")
+	t.Equal(v.ArgMax(), 2)
+	v.Set(1, 20.0)
+	t.Equal(v.ArgMax(), 1)
+	v.Set(1, -4.0)
+
+	// Extreme exponent L2 norm safety (no overflow/underflow)
+	let tiny = Vector.New([3e-200, 4e-200])
+	AssertClose(t, tiny.NormL2(), 5e-200, 1e-213, "tiny L2 norm without underflow")
+	let huge = Vector.New([3e200, 4e200])
+	AssertClose(t, huge.NormL2(), 5e200, 1e187, "huge L2 norm without overflow")
+
+	let unit = match v.Normalize() {
+		.Ok(u) => u
+		.Err(e) => {
+			t.Fail(e)
+			Vector.Zeros(0)
+		}
+	}
+	AssertClose(t, unit.NormL2(), 1.0, 1e-14, "normalized vector has unit L2 norm")
+	if let .Ok(_) = Vector.Zeros(3).Normalize() {
+		t.Fail("expected error normalizing zero vector")
+	}
+
+	let a = Vector.New([1.0, 2.0, 3.0, 4.0])
+	let b = Vector.New([4.0, -1.0, 2.0, 0.5])
+	let dot = match a.Dot(b) {
+		.Ok(d) => d
+		.Err(e) => {
+			t.Fail(e)
+			0.0
+		}
+	}
+	AssertClose(t, dot, 10.0, 1e-15, "dot product")
+	if let .Ok(_) = a.Dot(Vector.Ones(3)) {
+		t.Fail("expected error on mismatched Dot lengths")
+	}
+
+	let added = match a.Add(b) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail(e)
+			Vector.Zeros(0)
+		}
+	}
+	t.Assert(added.ApproxEq(Vector.New([5.0, 1.0, 5.0, 4.5]), 1e-15), "vector Add")
+
+	let subbed = match a.Sub(b) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail(e)
+			Vector.Zeros(0)
+		}
+	}
+	t.Assert(subbed.ApproxEq(Vector.New([-3.0, 3.0, 1.0, 3.5]), 1e-15), "vector Sub")
+
+	let had = match a.Hadamard(b) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail(e)
+			Vector.Zeros(0)
+		}
+	}
+	t.Assert(had.ApproxEq(Vector.New([4.0, -2.0, 6.0, 2.0]), 1e-15), "vector Hadamard")
+	t.Assert(a.Scale(2.5).ApproxEq(Vector.New([2.5, 5.0, 7.5, 10.0]), 1e-15), "vector Scale")
+
+	AssertClose(t, a.Sum(), 10.0, 1e-15, "vector Sum")
+	AssertClose(t, a.Mean(), 2.5, 1e-15, "vector Mean")
+	AssertClose(t, a.Variance(), 1.25, 1e-15, "vector Variance")
+
+	let e1 = Vector.New([1.0, 0.0, 0.0])
+	let e2 = Vector.New([0.0, 5.0, 0.0])
+	let negE1 = Vector.New([-3.0, 0.0, 0.0])
+	let cosOrth = match e1.CosineSimilarity(e2) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			1.0
+		}
+	}
+	let cosOpp = match e1.CosineSimilarity(negE1) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail(e)
+			1.0
+		}
+	}
+	AssertClose(t, cosOrth, 0.0, 1e-15, "orthogonal cosine similarity")
+	AssertClose(t, cosOpp, -1.0, 1e-15, "opposite cosine similarity")
+}
+
+@Test
+fun TestMatrixViewsAndArithmetic(t: ^testing.Test) {
+	var m = match Matrix.FromRows([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 10.0]]) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	t.Equal(m.rows, 3)
+	t.Equal(m.cols, 3)
+	AssertClose(t, m.Get(2, 2), 10.0, 1e-15, "Matrix.Get")
+	m.Set(2, 2, 9.0)
+	AssertClose(t, m.Trace(), 15.0, 1e-15, "Matrix.Trace")
+	AssertClose(t, m.FrobeniusNorm(), SqrtAcc(285.0), 1e-13, "Matrix.FrobeniusNorm")
+
+	t.Assert(m.Row(1).ApproxEq(Vector.New([4.0, 5.0, 6.0]), 1e-15), "Matrix.Row")
+	t.Assert(m.Col(2).ApproxEq(Vector.New([3.0, 6.0, 9.0]), 1e-15), "Matrix.Col")
+
+	let sub = m.Slice(0, 2, 1, 3)
+	let expectedSub = match Matrix.FromRows([[2.0, 3.0], [5.0, 6.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(sub.ApproxEq(expectedSub, 1e-15), "Matrix.Slice")
+
+	let tr = sub.Transpose()
+	let expectedTr = match Matrix.FromRows([[2.0, 5.0], [3.0, 6.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(tr.ApproxEq(expectedTr, 1e-15), "Matrix.Transpose")
+
+	let diag = Matrix.Diag(Vector.New([2.0, -3.0, 4.0]))
+	AssertClose(t, diag.Trace(), 3.0, 1e-15, "Diag trace")
+	AssertClose(t, diag.Get(1, 1), -3.0, 1e-15, "Diag diagonal entry")
+	AssertClose(t, diag.Get(0, 2), 0.0, 1e-15, "Diag off-diagonal entry")
+
+	let a = match Matrix.FromRows([[1.0, 2.0, 3.0], [4.0, -1.0, 2.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let b = match Matrix.FromRows([[2.0, 0.0], [1.0, 3.0], [-1.0, 4.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let prod = match MatMul(a, b) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	let expectedProd = match Matrix.FromRows([[1.0, 18.0], [5.0, 5.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(prod.ApproxEq(expectedProd, 1e-14), "MatMul (2x3)*(3x2)")
+
+	let mv = match MatVec(a, Vector.New([2.0, -1.0, 3.0])) {
+		.Ok(vec) => vec
+		.Err(e) => {
+			t.Fail(e)
+			Vector.Zeros(0)
+		}
+	}
+	t.Assert(mv.ApproxEq(Vector.New([9.0, 15.0]), 1e-14), "MatVec (2x3)*3")
+
+	if let .Ok(_) = Matrix.FromRows([[1.0, 2.0], [3.0]]) {
+		t.Fail("expected error on ragged FromRows")
+	}
+	if let .Ok(_) = MatMul(b, b) {
+		t.Fail("expected error on mismatched MatMul dimensions")
+	}
+}
+
+@Test
+fun TestLuDecompositionSolveAndInverse(t: ^testing.Test) {
+	// Zero at (0, 0) forces partial pivoting row swap immediately
+	let a = match Matrix.FromRows([[0.0, 2.0, 3.0, 1.0], [4.0, 5.0, 6.0, 2.0], [7.0, 8.0, 10.0, 3.0], [1.0, -1.0, 2.0, 5.0]]) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+
+	let lu = match Lu(a) {
+		.Ok(res) => res
+		.Err(e) => {
+			t.Fail(e)
+			LuResult{
+				l: Matrix.Zeros(0, 0)
+				u: Matrix.Zeros(0, 0)
+				perm: []
+				pivotSign: 1
+			}
+		}
+	}
+
+	// Verify L is unit lower-triangular with |L_ij| <= 1 and U is upper-triangular
+	var i: I64 = 0
+	for i < 4 {
+		AssertClose(t, lu.l.Get(i, i), 1.0, 1e-15, "L unit diagonal")
+		var j: I64 = 0
+		for j < 4 {
+			if j > i {
+				AssertClose(t, lu.l.Get(i, j), 0.0, 1e-15, "L zero above diagonal")
+			} else if j < i {
+				t.Assert(math.Abs(lu.l.Get(i, j)) <= 1.0 + 1e-12, "partial pivoting multiplier <= 1")
+				AssertClose(t, lu.u.Get(i, j), 0.0, 1e-15, "U zero below diagonal")
+			}
+			j += 1
+		}
+		i += 1
+	}
+
+	// Verify P * A == L * U
+	let pMat = lu.PermutationMatrix()
+	let pa = match MatMul(pMat, a) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	let luProd = match MatMul(lu.l, lu.u) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	t.Assert(pa.ApproxEq(luProd, 1e-12), "P * A == L * U")
+
+	// Verify Det(A): exact determinant of `a` is -32.0
+	let detA = match Det(a) {
+		.Ok(d) => d
+		.Err(e) => {
+			t.Fail(e)
+			0.0
+		}
+	}
+	AssertClose(t, detA, -32.0, 1e-11, "Det(A) == -32")
+
+	// Verify A * Solve(A, b) == b
+	let b = Vector.New([11.0, 31.0, 53.0, 22.0])
+	let x = match Solve(a, b) {
+		.Ok(sol) => sol
+		.Err(e) => {
+			t.Fail(e)
+			Vector.Zeros(0)
+		}
+	}
+	let ax = match MatVec(a, x) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			Vector.Zeros(0)
+		}
+	}
+	t.Assert(ax.ApproxEq(b, 1e-12), "A * Solve(A, b) == b")
+
+	// Verify multi-RHS SolveMatrix: A * SolveMatrix(A, B) == B
+	let bMulti = match Matrix.FromRows([[1.0, 2.0], [3.0, -1.0], [5.0, 4.0], [-2.0, 7.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let xMulti = match SolveMatrix(a, bMulti) {
+		.Ok(sol) => sol
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	let axMulti = match MatMul(a, xMulti) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(axMulti.ApproxEq(bMulti, 1e-12), "A * SolveMatrix(A, B) == B")
+
+	// Verify A * Inverse(A) == I and Inverse(A) * A == I
+	let invA = match Inverse(a) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	let eye4 = Matrix.Eye(4)
+	let rightId = match MatMul(a, invA) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let leftId = match MatMul(invA, a) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(rightId.ApproxEq(eye4, 1e-12), "A * Inverse(A) == I")
+	t.Assert(leftId.ApproxEq(eye4, 1e-12), "Inverse(A) * A == I")
+
+	// Singular matrix detection
+	let singular = match Matrix.FromRows([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let detSing = match Det(singular) {
+		.Ok(d) => d
+		.Err(e) => {
+			t.Fail(e)
+			1.0
+		}
+	}
+	AssertClose(t, detSing, 0.0, 1e-12, "singular matrix has zero determinant")
+	if let .Ok(_) = Solve(singular, Vector.Ones(3)) {
+		t.Fail("expected Solve to reject singular matrix")
+	}
+	if let .Ok(_) = Inverse(singular) {
+		t.Fail("expected Inverse to reject singular matrix")
+	}
+}
+
+@Test
+fun TestCholeskyDecomposition(t: ^testing.Test) {
+	let spd = match Matrix.FromRows([[4.0, 12.0, -16.0], [12.0, 37.0, -43.0], [-16.0, -43.0, 98.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+
+	let l = match Cholesky(spd) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+
+	let expectedL = match Matrix.FromRows([[2.0, 0.0, 0.0], [6.0, 1.0, 0.0], [-8.0, 5.0, 3.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(l.ApproxEq(expectedL, 1e-12), "exact Cholesky factor L")
+
+	let reconstructed = match MatMul(l, l.Transpose()) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	t.Assert(reconstructed.ApproxEq(spd, 1e-12), "L * L^T == A")
+
+	// Reject non-symmetric matrix
+	let nonsym = match Matrix.FromRows([[4.0, 1.0], [2.0, 4.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	if let .Ok(_) = Cholesky(nonsym) {
+		t.Fail("expected Cholesky to reject asymmetric matrix")
+	}
+
+	// Reject symmetric indefinite matrix
+	let indef = match Matrix.FromRows([[1.0, 2.0], [2.0, 1.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	if let .Ok(_) = Cholesky(indef) {
+		t.Fail("expected Cholesky to reject indefinite symmetric matrix")
+	}
+
+	// Reject symmetric positive semi-definite (singular) matrix
+	let semidef = match Matrix.FromRows([[1.0, 2.0], [2.0, 4.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	if let .Ok(_) = Cholesky(semidef) {
+		t.Fail("expected Cholesky to reject singular positive-semidefinite matrix")
+	}
+}
+
+@Test
+fun TestHouseholderQrAndLeastSquares(t: ^testing.Test) {
+	let a = match Matrix.FromRows([[12.0, -51.0, 4.0], [6.0, 167.0, -68.0], [-4.0, 24.0, -41.0], [-1.0, 1.0, 0.0], [2.0, 0.0, 3.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+
+	let qr = match Qr(a) {
+		.Ok(pair) => pair
+		.Err(e) => {
+			t.Fail(e)
+			.(Matrix.Zeros(0, 0), Matrix.Zeros(0, 0))
+		}
+	}
+	let q = qr.0
+	let rMat = qr.1
+	t.Equal(q.rows, 5)
+	t.Equal(q.cols, 3)
+	t.Equal(rMat.rows, 3)
+	t.Equal(rMat.cols, 3)
+
+	// Verify R is upper-triangular with non-negative diagonal
+	var i: I64 = 0
+	for i < 3 {
+		t.Assert(rMat.Get(i, i) >= 0.0, "R diagonal non-negative")
+		var j: I64 = 0
+		for j < i {
+			AssertClose(t, rMat.Get(i, j), 0.0, 1e-15, "R zero below diagonal")
+			j += 1
+		}
+		i += 1
+	}
+
+	// Verify Q^T * Q == I_3 and Q * R == A
+	let qtq = match MatMul(q.Transpose(), q) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(qtq.ApproxEq(Matrix.Eye(3), 1e-12), "Q^T * Q == I")
+
+	let qrProd = match MatMul(q, rMat) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(qrProd.ApproxEq(a, 1e-11), "Q * R == A")
+
+	// Reject wide matrix (m < n)
+	if let .Ok(_) = Qr(a.Transpose()) {
+		t.Fail("expected Qr to reject m < n matrix")
+	}
+
+	// Overdetermined linear least-squares line fit y = slope * x + intercept
+	// Points: (0, 1.1), (1, 2.9), (2, 5.2), (3, 6.8), (4, 9.0) -> exact OLS: slope = 1.97, intercept = 1.06
+	let design = match Matrix.FromRows([[0.0, 1.0], [1.0, 1.0], [2.0, 1.0], [3.0, 1.0], [4.0, 1.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let yObs = Vector.New([1.1, 2.9, 5.2, 6.8, 9.0])
+	let fit = match LstSq(design, yObs) {
+		.Ok(sol) => sol
+		.Err(e) => {
+			t.Fail(e)
+			Vector.Zeros(0)
+		}
+	}
+	t.Assert(fit.ApproxEq(Vector.New([1.97, 1.06]), 1e-12), "exact OLS line-fit slope & intercept")
+
+	// Verify normal equation residual orthogonality: A^T * (A * fit - y) == 0
+	let pred = match MatVec(design, fit) {
+		.Ok(v) => v
+		.Err(_) => Vector.Zeros(0)
+	}
+	let resid = match pred.Sub(yObs) {
+		.Ok(v) => v
+		.Err(_) => Vector.Zeros(0)
+	}
+	let normalGrad = match MatVec(design.Transpose(), resid) {
+		.Ok(v) => v
+		.Err(_) => Vector.Zeros(0)
+	}
+	t.Assert(normalGrad.ApproxEq(Vector.Zeros(2), 1e-12), "OLS residual orthogonal to column space")
+}
+
+@Test
+fun TestJacobiEigenSymmetric(t: ^testing.Test) {
+	let sym = match Matrix.FromRows([[4.0, -2.0, 1.0, 0.5], [-2.0, 5.0, -1.5, 1.0], [1.0, -1.5, 3.0, -0.5], [0.5, 1.0, -0.5, 2.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+
+	let eig = match EigenSymmetric(sym, 100, 1e-13) {
+		.Ok(pair) => pair
+		.Err(e) => {
+			t.Fail(e)
+			.(Vector.Zeros(0), Matrix.Zeros(0, 0))
+		}
+	}
+	let evals = eig.0
+	let evecs = eig.1
+
+	// Sorted ascending eigenvalues
+	t.Equal(evals.Len(), 4)
+	t.Assert(evals.Get(0) <= evals.Get(1) && evals.Get(1) <= evals.Get(2) && evals.Get(2) <= evals.Get(3), "eigenvalues sorted ascending")
+
+	// Trace invariant: sum(lambda) == Trace(A)
+	AssertClose(t, evals.Sum(), sym.Trace(), 1e-11, "sum of eigenvalues equals matrix trace")
+
+	// Orthonormal eigenvectors: V^T * V == I
+	let vtv = match MatMul(evecs.Transpose(), evecs) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(vtv.ApproxEq(Matrix.Eye(4), 1e-11), "V^T * V == I")
+
+	// Eigenvalue equation: A * V == V * Diag(lambda)
+	let av = match MatMul(sym, evecs) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let vLambda = match MatMul(evecs, Matrix.Diag(evals)) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(av.ApproxEq(vLambda, 1e-11), "A * V == V * Diag(lambda)")
+
+	// Spectral theorem reconstruction: V * Diag(lambda) * V^T == A
+	let recon = match MatMul(vLambda, evecs.Transpose()) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(recon.ApproxEq(sym, 1e-11), "V * Diag(lambda) * V^T == A")
+
+	// Repeated eigenvalues test: [[3, 1, 1], [1, 3, 1], [1, 1, 3]] -> exact eigenvalues [2, 2, 5]
+	let degen = match Matrix.FromRows([[3.0, 1.0, 1.0], [1.0, 3.0, 1.0], [1.0, 1.0, 3.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let degenEig = match EigenSymmetric(degen, 100, 1e-13) {
+		.Ok(pair) => pair
+		.Err(e) => {
+			t.Fail(e)
+			.(Vector.Zeros(0), Matrix.Zeros(0, 0))
+		}
+	}
+	t.Assert(degenEig.0.ApproxEq(Vector.New([2.0, 2.0, 5.0]), 1e-11), "degenerate eigenvalues [2, 2, 5]")
+	let degenVtv = match MatMul(degenEig.1.Transpose(), degenEig.1) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(degenVtv.ApproxEq(Matrix.Eye(3), 1e-11), "degenerate eigenvectors remain orthonormal")
+
+	// Asymmetric rejection
+	let nonsym = match Matrix.FromRows([[1.0, 2.0], [0.0, 3.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	if let .Ok(_) = EigenSymmetric(nonsym, 50, 1e-12) {
+		t.Fail("expected EigenSymmetric to reject asymmetric matrix")
+	}
+}
+
+@Test
+fun TestTensorBroadcastingReductionsAndAiHelpers(t: ^testing.Test) {
+	// 3D Tensor broadcasting: (2, 1, 3) + (1, 4, 1) -> (2, 4, 3)
+	let a = match Tensor.FromData([2, 1, 3], [1.0, 2.0, 3.0, 10.0, 20.0, 30.0]) {
+		.Ok(ts) => ts
+		.Err(e) => {
+			t.Fail(e)
+			Tensor.Zeros([1])
+		}
+	}
+	var b = Tensor.Zeros([1, 4, 1])
+	b.Set([0, 0, 0], 100.0)
+	b.Set([0, 1, 0], 200.0)
+	b.Set([0, 2, 0], 300.0)
+	b.Set([0, 3, 0], 400.0)
+
+	let sum3d = match BroadcastAdd(a, b) {
+		.Ok(ts) => ts
+		.Err(e) => {
+			t.Fail(e)
+			Tensor.Zeros([1])
+		}
+	}
+	t.Equal(sum3d.Ndim(), 3)
+	t.Equal(sum3d.Numel(), 24)
+	t.Equal(sum3d.shape[0], 2)
+	t.Equal(sum3d.shape[1], 4)
+	t.Equal(sum3d.shape[2], 3)
+
+	let mul3d = match BroadcastMul(a, b) {
+		.Ok(ts) => ts
+		.Err(e) => {
+			t.Fail(e)
+			Tensor.Zeros([1])
+		}
+	}
+
+	var i: I64 = 0
+	for i < 2 {
+		var j: I64 = 0
+		for j < 4 {
+			var k: I64 = 0
+			for k < 3 {
+				let expectedAdd = a.Get([i, 0, k]) + b.Get([0, j, 0])
+				let expectedMul = a.Get([i, 0, k]) * b.Get([0, j, 0])
+				AssertClose(t, sum3d.Get([i, j, k]), expectedAdd, 1e-15, "3D BroadcastAdd entry")
+				AssertClose(t, mul3d.Get([i, j, k]), expectedMul, 1e-15, "3D BroadcastMul entry")
+				k += 1
+			}
+			j += 1
+		}
+		i += 1
+	}
+
+	// Reshape with inferred -1 dimension
+	let reshaped = match sum3d.Reshape([4, -1]) {
+		.Ok(ts) => ts
+		.Err(e) => {
+			t.Fail(e)
+			Tensor.Zeros([1])
+		}
+	}
+	t.Equal(reshaped.shape[0], 4)
+	t.Equal(reshaped.shape[1], 6)
+	t.Equal(reshaped.Numel(), 24)
+
+	if let .Ok(_) = BroadcastAdd(Tensor.Zeros([2, 3]), Tensor.Zeros([2, 4])) {
+		t.Fail("expected BroadcastAdd to reject incompatible shapes")
+	}
+
+	// Axis reductions: SumAxis & MeanAxis along axes 0, 1, 2
+	let sumAx0 = match sum3d.SumAxis(0) {
+		.Ok(ts) => ts
+		.Err(e) => {
+			t.Fail(e)
+			Tensor.Zeros([1])
+		}
+	}
+	t.Equal(sumAx0.shape[0], 4)
+	t.Equal(sumAx0.shape[1], 3)
+	AssertClose(t, sumAx0.Get([2, 1]), sum3d.Get([0, 2, 1]) + sum3d.Get([1, 2, 1]), 1e-14, "SumAxis(0)")
+
+	let meanAx1 = match sum3d.MeanAxis(1) {
+		.Ok(ts) => ts
+		.Err(e) => {
+			t.Fail(e)
+			Tensor.Zeros([1])
+		}
+	}
+	t.Equal(meanAx1.shape[0], 2)
+	t.Equal(meanAx1.shape[1], 3)
+	let manualMean = 0.25 * (sum3d.Get([1, 0, 2]) + sum3d.Get([1, 1, 2]) + sum3d.Get([1, 2, 2]) + sum3d.Get([1, 3, 2]))
+	AssertClose(t, meanAx1.Get([1, 2]), manualMean, 1e-14, "MeanAxis(1)")
+
+	let sumLast = match sum3d.SumAxis(-1) {
+		.Ok(ts) => ts
+		.Err(e) => {
+			t.Fail(e)
+			Tensor.Zeros([1])
+		}
+	}
+	t.Equal(sumLast.shape[0], 2)
+	t.Equal(sumLast.shape[1], 4)
+	AssertClose(t, sumLast.Get([0, 3]), sum3d.Get([0, 3, 0]) + sum3d.Get([0, 3, 1]) + sum3d.Get([0, 3, 2]), 1e-14, "SumAxis(-1)")
+
+	// Softmax (shift-invariant on large logits) & ReLU
+	let logits = Vector.New([1000.0, 1001.0, 1002.0])
+	let probs = Softmax(logits)
+	AssertClose(t, probs.Sum(), 1.0, 1e-14, "Softmax sums to 1")
+	t.Assert(probs.Get(0) < probs.Get(1) && probs.Get(1) < probs.Get(2), "Softmax monotonic")
+	AssertClose(t, probs.Get(2) / probs.Get(1), math.E, 1e-12, "Softmax exp ratio")
+
+	let actIn = match Tensor.FromData([2, 3], [-3.5, 0.0, 2.25, -0.1, 4.0, -9.0]) {
+		.Ok(ts) => ts
+		.Err(_) => Tensor.Zeros([1])
+	}
+	let actOut = ReLU(actIn)
+	let expectedAct = match Tensor.FromData([2, 3], [0.0, 0.0, 2.25, 0.0, 4.0, 0.0]) {
+		.Ok(ts) => ts
+		.Err(_) => Tensor.Zeros([1])
+	}
+	t.Assert(actOut.ApproxEq(expectedAct, 1e-15), "Tensor ReLU")
+}
+
+@Test
+fun TestMatrixElementwiseFullQrAndScaleInvariance(t: ^testing.Test) {
+	let m1 = Matrix.Ones(2, 3).Scale(3.0)
+	let m2 = match Matrix.FromRows([[-1.0, 2.0, -4.0], [0.5, -3.0, 1.5]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let sumM = match m1.Add(m2) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	let diffM = match m1.Sub(m2) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	let hadM = match m1.Hadamard(m2) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	AssertClose(t, sumM.Get(0, 2), -1.0, 1e-15, "Matrix.Add")
+	AssertClose(t, diffM.Get(0, 2), 7.0, 1e-15, "Matrix.Sub")
+	AssertClose(t, hadM.Get(1, 1), -9.0, 1e-15, "Matrix.Hadamard")
+	let reluM = m2.ReLU()
+	AssertClose(t, reluM.Get(0, 0), 0.0, 1e-15, "Matrix.ReLU negative -> 0")
+	AssertClose(t, reluM.Get(0, 1), 2.0, 1e-15, "Matrix.ReLU positive preserved")
+	t.Assert(Vector.New([-2.0, 0.0, 5.0]).ReLU().ApproxEq(Vector.New([0.0, 0.0, 5.0]), 1e-15), "Vector.ReLU")
+
+	// Full QR (5x3 -> Q is 5x5, R is 5x3)
+	let tall = match Matrix.FromRows([[1.0, -2.0, 3.0], [4.0, 0.0, -1.0], [-2.0, 5.0, 2.0], [3.0, 1.0, 4.0], [0.0, -3.0, 1.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let fullQr = match QrFull(tall) {
+		.Ok(pair) => pair
+		.Err(e) => {
+			t.Fail(e)
+			.(Matrix.Zeros(0, 0), Matrix.Zeros(0, 0))
+		}
+	}
+	t.Equal(fullQr.0.rows, 5)
+	t.Equal(fullQr.0.cols, 5)
+	t.Equal(fullQr.1.rows, 5)
+	t.Equal(fullQr.1.cols, 3)
+	let qqt = match MatMul(fullQr.0, fullQr.0.Transpose()) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(qqt.ApproxEq(Matrix.Eye(5), 1e-12), "QrFull Q * Q^T == I_5")
+	let reconTall = match MatMul(fullQr.0, fullQr.1) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(reconTall.ApproxEq(tall, 1e-12), "QrFull Q * R == A")
+
+	// Rank-deficient LstSq rejection
+	let rankDef = match Matrix.FromRows([[1.0, 2.0], [2.0, 4.0], [3.0, 6.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	if let .Ok(_) = LstSq(rankDef, Vector.New([1.0, 2.0, 3.0])) {
+		t.Fail("expected LstSq to reject rank-deficient design matrix")
+	}
+
+	// Scale-invariant small-magnitude matrix inversion
+	let smallA = match Matrix.FromRows([[2e-8, 1e-8], [1e-8, 3e-8]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let smallInv = match Inverse(smallA) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	let smallProd = match MatMul(smallA, smallInv) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(smallProd.ApproxEq(Matrix.Eye(2), 1e-12), "scale-invariant Inverse on 1e-8 matrix")
+
+	// Cross-rank Tensor broadcasting: (3, 1) * (4) -> (3, 4)
+	let colT = match Tensor.FromData([3, 1], [2.0, 3.0, 4.0]) {
+		.Ok(ts) => ts
+		.Err(_) => Tensor.Zeros([1])
+	}
+	let row1d = match Tensor.FromData([4], [10.0, 20.0, 30.0, 40.0]) {
+		.Ok(ts) => ts
+		.Err(_) => Tensor.Zeros([1])
+	}
+	let outerT = match colT.Mul(row1d) {
+		.Ok(ts) => ts
+		.Err(e) => {
+			t.Fail(e)
+			Tensor.Zeros([1])
+		}
+	}
+	t.Equal(outerT.shape[0], 3)
+	t.Equal(outerT.shape[1], 4)
+	AssertClose(t, outerT.Get([2, 3]), 160.0, 1e-15, "cross-rank outer product broadcast")
+}

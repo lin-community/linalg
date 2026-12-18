@@ -1,0 +1,1832 @@
+//! Pure-Lin dense Vector, Matrix, and N-dimensional Tensor linear algebra library.
+//!
+//! Provides dense 1D `Vector`, 2D row-major `Matrix`, and N-dimensional C-contiguous `Tensor`
+//! types along with decompositions and solvers:
+//! - LU decomposition with partial pivoting (`Lu`, `Det`, `Solve`, `SolveMatrix`, `Inverse`)
+//! - Cholesky decomposition for symmetric positive-definite matrices (`Cholesky`)
+//! - Householder QR decomposition and linear least squares (`Qr`, `QrFull`, `LstSq`)
+//! - Symmetric eigenvalue and eigenvector decomposition via cyclic Jacobi rotations (`EigenSymmetric`)
+//! - NumPy-style N-D tensor broadcasting, axis reductions, `Softmax`, and `ReLU`
+
+import core.math
+
+/// Computes `sqrt(x)` with full IEEE-754 double precision across the entire `F64` exponent range.
+pub fun SqrtAcc(x: F64) -> F64 {
+	if x <= 0.0 { return 0.0 }
+	if x != x { return x }
+	if x * 0.5 == x { return x }
+	var y = x
+	var scale = 1.0
+	for y >= 4.0 {
+		y *= 0.25
+		scale *= 2.0
+	}
+	for y < 0.25 {
+		y *= 4.0
+		scale *= 0.5
+	}
+	var g = if y > 1.0 { 0.5 * (y + 1.0) } else { 1.0 }
+	var i: I64 = 0
+	for i < 12 {
+		let next = 0.5 * (g + y / g)
+		if next == g { break }
+		g = next
+		i += 1
+	}
+	g * scale
+}
+
+/// Computes `sqrt(a^2 + b^2)` without intermediate overflow or underflow.
+pub fun Hypot(a: F64, b: F64) -> F64 {
+	let ma = math.Abs(a)
+	let mb = math.Abs(b)
+	let hi = math.Max(ma, mb)
+	let lo = math.Min(ma, mb)
+	if hi == 0.0 { return 0.0 }
+	if hi * 0.5 == hi { return hi }
+	let r = lo / hi
+	hi * SqrtAcc(1.0 + r * r)
+}
+
+fun ScaledL2Norm(values: List[F64]) -> F64 {
+	var maxAbs = 0.0
+	for v in values {
+		let a = math.Abs(v)
+		if a > maxAbs {
+			maxAbs = a
+		}
+	}
+	if maxAbs == 0.0 { return 0.0 }
+	if maxAbs * 0.5 == maxAbs { return maxAbs }
+	var sumSq = 0.0
+	for v in values {
+		let s = v / maxAbs
+		sumSq += s * s
+	}
+	maxAbs * SqrtAcc(sumSq)
+}
+
+// ============================================================================
+// Vector
+// ============================================================================
+
+/// Dense 1D floating-point vector.
+pub struct Vector {
+	pub data: List[F64] = []
+}
+
+def Vector {
+	/// Creates a `Vector` copying elements from `values`.
+	pub fun New(values: List[F64]) -> Vector {
+		var out: List[F64] = []
+		for v in values {
+			out.Push(v)
+		}
+		Vector{ data: out }
+	}
+
+	/// Creates a vector of length `n` filled with `0.0`.
+
+	pub fun Zeros(n: I64) -> Vector {
+		Vector.Full(n, 0.0)
+	}
+
+	/// Creates a vector of length `n` filled with `1.0`.
+
+	pub fun Ones(n: I64) -> Vector {
+		Vector.Full(n, 1.0)
+	}
+
+	/// Creates a vector of length `n` filled with `val`.
+
+	pub fun Full(n: I64, val: F64) -> Vector {
+		var out: List[F64] = []
+		var i: I64 = 0
+		for i < n {
+			out.Push(val)
+			i += 1
+		}
+		Vector{ data: out }
+	}
+
+	/// Creates `num` evenly spaced values over the closed interval `[start, stop]`.
+
+	pub fun Linspace(start: F64, stop: F64, num: I64) -> Vector {
+		var out: List[F64] = []
+		if num <= 0 { return Vector{ data: out } }
+		if num == 1 {
+			out.Push(start)
+			return Vector{ data: out }
+		}
+		let step = (stop - start) / (num - 1) as F64
+		var i: I64 = 0
+		for i < num {
+			if i == num - 1 {
+				out.Push(stop)
+			} else {
+				out.Push(start + i as F64 * step)
+			}
+			i += 1
+		}
+		Vector{ data: out }
+	}
+
+	/// Creates values in the half-open interval `[start, stop)` spaced by `step`.
+
+	pub fun Arange(start: F64, stop: F64, step: F64) -> Vector {
+		var out: List[F64] = []
+		if step == 0.0 { return Vector{ data: out } }
+		let rawCount = (stop - start) / step
+		if rawCount <= 0.0 { return Vector{ data: out } }
+		let rounded = math.Round(rawCount)
+		let count = if math.Abs(rawCount - rounded) <= 1e-12 * math.Max(1.0, rawCount) { rounded as I64 } else { math.Ceil(rawCount) as I64 }
+		var i: I64 = 0
+		for i < count {
+			out.Push(start + i as F64 * step)
+			i += 1
+		}
+		Vector{ data: out }
+	}
+
+	/// Returns the number of elements in `self`.
+
+	pub fun Len(self) -> I64 {
+		self.data.Len()
+	}
+
+	/// Returns the element at `idx`.
+
+	pub fun Get(self, idx: I64) -> F64 {
+		self.data[idx]
+	}
+
+	/// Updates the element at `idx` to `val`.
+
+	pub fun Set(var self, idx: I64, val: F64) {
+		self.data.Set(idx, val)
+	}
+
+	/// Returns a deep copy of `self`.
+
+	pub fun Clone(self) -> Vector {
+		Vector.New(self.data)
+	}
+
+	/// Returns `true` if `self` and `other` have the same length and all entries differ by at most `tol`.
+
+	pub fun ApproxEq(self, other: Vector, tol: F64) -> Bool {
+		if self.Len() != other.Len() { return false }
+		var i: I64 = 0
+		for i < self.Len() {
+			if math.Abs(self.data[i] - other.data[i]) > tol { return false }
+			i += 1
+		}
+		true
+	}
+
+	/// Computes the inner (dot) product `self . other`, returning an error on length mismatch.
+
+	pub fun Dot(self, other: Vector) -> F64 ! String {
+		if self.Len() != other.Len() {
+			return .Err("linalg: vector length mismatch in Dot")
+		}
+		var sum = 0.0
+		var comp = 0.0
+		var i: I64 = 0
+		for i < self.Len() {
+			let prod = self.data[i] * other.data[i]
+			let t = sum + prod
+			if math.Abs(sum) >= math.Abs(prod) {
+				comp += sum - t + prod
+			} else {
+				comp += prod - t + sum
+			}
+			sum = t
+			i += 1
+		}
+		.Ok(sum + comp)
+	}
+
+	/// Computes the Manhattan (`L1`) norm `sum(|x_i|)`.
+
+	pub fun NormL1(self) -> F64 {
+		var sum = 0.0
+		for v in self.data {
+			sum += math.Abs(v)
+		}
+		sum
+	}
+
+	/// Computes the Euclidean (`L2`) norm `sqrt(sum(x_i^2))` safely without overflow or underflow.
+
+	pub fun NormL2(self) -> F64 {
+		ScaledL2Norm(self.data)
+	}
+
+	/// Computes the infinity (`L_inf`) norm `max(|x_i|)`.
+
+	pub fun NormInf(self) -> F64 {
+		var maxAbs = 0.0
+		for v in self.data {
+			let a = math.Abs(v)
+			if a > maxAbs {
+				maxAbs = a
+			}
+		}
+		maxAbs
+	}
+
+	/// Returns a unit-length (`L2`-normalized) vector in the direction of `self`.
+
+	pub fun Normalize(self) -> Vector ! String {
+		let n = self.NormL2()
+		if n == 0.0 { return .Err("linalg: cannot normalize zero-norm vector") }
+		.Ok(self.Scale(1.0 / n))
+	}
+
+	/// Elementwise vector addition `self + other`.
+
+	pub fun Add(self, other: Vector) -> Vector ! String {
+		if self.Len() != other.Len() {
+			return .Err("linalg: vector length mismatch in Add")
+		}
+		var out: List[F64] = []
+		var i: I64 = 0
+		for i < self.Len() {
+			out.Push(self.data[i] + other.data[i])
+			i += 1
+		}
+		.Ok(Vector{ data: out })
+	}
+
+	/// Elementwise vector subtraction `self - other`.
+
+	pub fun Sub(self, other: Vector) -> Vector ! String {
+		if self.Len() != other.Len() {
+			return .Err("linalg: vector length mismatch in Sub")
+		}
+		var out: List[F64] = []
+		var i: I64 = 0
+		for i < self.Len() {
+			out.Push(self.data[i] - other.data[i])
+			i += 1
+		}
+		.Ok(Vector{ data: out })
+	}
+
+	/// Multiplies every element of `self` by scalar `factor`.
+
+	pub fun Scale(self, factor: F64) -> Vector {
+		var out: List[F64] = []
+		for v in self.data {
+			out.Push(v * factor)
+		}
+		Vector{ data: out }
+	}
+
+	/// Elementwise (Hadamard) product `self * other`.
+
+	pub fun Hadamard(self, other: Vector) -> Vector ! String {
+		if self.Len() != other.Len() {
+			return .Err("linalg: vector length mismatch in Hadamard")
+		}
+		var out: List[F64] = []
+		var i: I64 = 0
+		for i < self.Len() {
+			out.Push(self.data[i] * other.data[i])
+			i += 1
+		}
+		.Ok(Vector{ data: out })
+	}
+
+	/// Returns the sum of all elements in `self` (`0.0` if empty).
+
+	pub fun Sum(self) -> F64 {
+		var sum = 0.0
+		var comp = 0.0
+		for v in self.data {
+			let t = sum + v
+			if math.Abs(sum) >= math.Abs(v) {
+				comp += sum - t + v
+			} else {
+				comp += v - t + sum
+			}
+			sum = t
+		}
+		sum + comp
+	}
+
+	/// Returns the arithmetic mean of `self` (`0.0` if empty).
+
+	pub fun Mean(self) -> F64 {
+		let n = self.Len()
+		if n == 0 { return 0.0 }
+		self.Sum() / n as F64
+	}
+
+	/// Returns the population variance `1/N * sum((x_i - mean)^2)` (`0.0` if empty).
+
+	pub fun Variance(self) -> F64 {
+		let n = self.Len()
+		if n == 0 { return 0.0 }
+		let mean = self.Mean()
+		var sumSq = 0.0
+		for v in self.data {
+			let d = v - mean
+			sumSq += d * d
+		}
+		sumSq / n as F64
+	}
+
+	/// Returns the index of the maximum element in `self` (`-1` if empty).
+
+	pub fun ArgMax(self) -> I64 {
+		let n = self.Len()
+		if n == 0 { return -1 }
+		var bestIdx: I64 = 0
+		var bestVal = self.data[0]
+		var i: I64 = 1
+		for i < n {
+			if self.data[i] > bestVal {
+				bestVal = self.data[i]
+				bestIdx = i
+			}
+			i += 1
+		}
+		bestIdx
+	}
+
+	/// Computes cosine similarity `(self . other) / (||self||_2 * ||other||_2)` in `[-1.0, 1.0]`.
+
+	pub fun CosineSimilarity(self, other: Vector) -> F64 ! String {
+		if self.Len() != other.Len() {
+			return .Err("linalg: vector length mismatch in CosineSimilarity")
+		}
+		if self.Len() == 0 { return .Err("linalg: CosineSimilarity on empty vector") }
+		let na = self.NormL2()
+		let nb = other.NormL2()
+		if na == 0.0 || nb == 0.0 {
+			return .Err("linalg: CosineSimilarity with zero-norm vector")
+		}
+		let dot = try self.Dot(other)
+		.Ok(math.Clamp(dot / (na * nb), -1.0, 1.0))
+	}
+
+	/// Applies `ReLU(x) = max(0, x)` elementwise.
+
+	pub fun ReLU(self) -> Vector {
+		ReLUVector(self)
+	}
+
+	/// Computes numerically stable softmax probabilities summing to `1.0`.
+
+	pub fun Softmax(self) -> Vector {
+		Softmax(self)
+	}
+}
+
+// ============================================================================
+// Matrix
+// ============================================================================
+
+/// Dense 2D row-major floating-point matrix (`rows x cols`).
+pub struct Matrix {
+	pub rows: I64 = 0
+	pub cols: I64 = 0
+	pub data: List[F64] = []
+}
+
+def Matrix {
+	/// Creates an `r x c` matrix filled with `0.0`.
+	pub fun Zeros(r: I64, c: I64) -> Matrix {
+		Matrix.Full(r, c, 0.0)
+	}
+
+	/// Creates an `r x c` matrix filled with `1.0`.
+
+	pub fun Ones(r: I64, c: I64) -> Matrix {
+		Matrix.Full(r, c, 1.0)
+	}
+
+	/// Creates an `r x c` matrix filled with `val`.
+
+	pub fun Full(r: I64, c: I64, val: F64) -> Matrix {
+		if r <= 0 || c <= 0 { return Matrix{ rows: 0; cols: 0; data: [] } }
+		let total = r * c
+		var out: List[F64] = []
+		var i: I64 = 0
+		for i < total {
+			out.Push(val)
+			i += 1
+		}
+		Matrix{ rows: r; cols: c; data: out }
+	}
+
+	/// Creates an `n x n` identity matrix.
+
+	pub fun Eye(n: I64) -> Matrix {
+		if n <= 0 { return Matrix{ rows: 0; cols: 0; data: [] } }
+		var m = Matrix.Zeros(n, n)
+		var i: I64 = 0
+		for i < n {
+			m.Set(i, i, 1.0)
+			i += 1
+		}
+		m
+	}
+
+	/// Creates an `n x n` diagonal matrix with diagonal entries taken from `v`.
+
+	pub fun Diag(v: Vector) -> Matrix {
+		let n = v.Len()
+		if n <= 0 { return Matrix{ rows: 0; cols: 0; data: [] } }
+		var m = Matrix.Zeros(n, n)
+		var i: I64 = 0
+		for i < n {
+			m.Set(i, i, v.data[i])
+			i += 1
+		}
+		m
+	}
+
+	/// Constructs a `Matrix` from a rectangular list of row lists.
+
+	pub fun FromRows(rows: List[List[F64]]) -> Matrix ! String {
+		let r = rows.Len()
+		if r == 0 { return .Err("linalg: FromRows requires at least one row") }
+		let c = rows[0].Len()
+		if c == 0 { return .Err("linalg: FromRows requires at least one column") }
+		var out: List[F64] = []
+		var i: I64 = 0
+		for i < r {
+			if rows[i].Len() != c { return .Err("linalg: ragged row lengths in FromRows") }
+			var j: I64 = 0
+			for j < c {
+				out.Push(rows[i][j])
+				j += 1
+			}
+			i += 1
+		}
+		.Ok(Matrix{ rows: r; cols: c; data: out })
+	}
+
+	/// Constructs an `r x c` matrix from flat row-major `values`.
+
+	pub fun FromFlat(r: I64, c: I64, values: List[F64]) -> Matrix ! String {
+		if r <= 0 || c <= 0 {
+			return .Err("linalg: Matrix dimensions must be positive")
+		}
+		if values.Len() != r * c {
+			return .Err("linalg: flat data length does not match rows * cols")
+		}
+		var out: List[F64] = []
+		for v in values {
+			out.Push(v)
+		}
+		.Ok(Matrix{ rows: r; cols: c; data: out })
+	}
+
+	/// Returns a deep copy of `self`.
+
+	pub fun Clone(self) -> Matrix {
+		var out: List[F64] = []
+		for v in self.data {
+			out.Push(v)
+		}
+		Matrix{ rows: self.rows; cols: self.cols; data: out }
+	}
+
+	/// Returns the element at `(r, c)`.
+
+	pub fun Get(self, r: I64, c: I64) -> F64 {
+		self.data[r * self.cols + c]
+	}
+
+	/// Sets the element at `(r, c)` to `val`.
+
+	pub fun Set(var self, r: I64, c: I64, val: F64) {
+		self.data.Set(r * self.cols + c, val)
+	}
+
+	/// Extracts row `r` as a `Vector`.
+
+	pub fun Row(self, r: I64) -> Vector {
+		var out: List[F64] = []
+		var c: I64 = 0
+		for c < self.cols {
+			out.Push(self.Get(r, c))
+			c += 1
+		}
+		Vector{ data: out }
+	}
+
+	/// Extracts column `c` as a `Vector`.
+
+	pub fun Col(self, c: I64) -> Vector {
+		var out: List[F64] = []
+		var r: I64 = 0
+		for r < self.rows {
+			out.Push(self.Get(r, c))
+			r += 1
+		}
+		Vector{ data: out }
+	}
+
+	/// Extracts the submatrix covering rows `[r0, r1)` and columns `[c0, c1)`.
+
+	pub fun Slice(self, r0: I64, r1: I64, c0: I64, c1: I64) -> Matrix {
+		let rs = math.ClampI64(r0, 0, self.rows)
+		let re = math.ClampI64(r1, rs, self.rows)
+		let cs = math.ClampI64(c0, 0, self.cols)
+		let ce = math.ClampI64(c1, cs, self.cols)
+		let nr = re - rs
+		let nc = ce - cs
+		if nr <= 0 || nc <= 0 { return Matrix{ rows: 0; cols: 0; data: [] } }
+		var out: List[F64] = []
+		var r = rs
+		for r < re {
+			var c = cs
+			for c < ce {
+				out.Push(self.Get(r, c))
+				c += 1
+			}
+			r += 1
+		}
+		Matrix{ rows: nr; cols: nc; data: out }
+	}
+
+	/// Returns the transpose `self^T` (`cols x rows`).
+
+	pub fun Transpose(self) -> Matrix {
+		if self.rows <= 0 || self.cols <= 0 {
+			return Matrix{ rows: 0; cols: 0; data: [] }
+		}
+		var out = Matrix.Zeros(self.cols, self.rows)
+		var r: I64 = 0
+		for r < self.rows {
+			var c: I64 = 0
+			for c < self.cols {
+				out.Set(c, r, self.Get(r, c))
+				c += 1
+			}
+			r += 1
+		}
+		out
+	}
+
+	/// Returns the sum of diagonal elements `sum_i self(i, i)`.
+
+	pub fun Trace(self) -> F64 {
+		let n = math.MinI64(self.rows, self.cols)
+		var sum = 0.0
+		var i: I64 = 0
+		for i < n {
+			sum += self.Get(i, i)
+			i += 1
+		}
+		sum
+	}
+
+	/// Returns the Frobenius norm `sqrt(sum_{r,c} |a_{r,c}|^2)`.
+
+	pub fun FrobeniusNorm(self) -> F64 {
+		ScaledL2Norm(self.data)
+	}
+
+	/// Returns `true` if `self` and `other` have identical dimensions and all entries differ by at most `tol`.
+
+	pub fun ApproxEq(self, other: Matrix, tol: F64) -> Bool {
+		if self.rows != other.rows || self.cols != other.cols { return false }
+		if self.data.Len() != other.data.Len() { return false }
+		var i: I64 = 0
+		for i < self.data.Len() {
+			if math.Abs(self.data[i] - other.data[i]) > tol { return false }
+			i += 1
+		}
+		true
+	}
+
+	/// Elementwise matrix addition `self + other`.
+
+	pub fun Add(self, other: Matrix) -> Matrix ! String {
+		if self.rows != other.rows || self.cols != other.cols {
+			return .Err("linalg: matrix shape mismatch in Add")
+		}
+		var out: List[F64] = []
+		var i: I64 = 0
+		for i < self.data.Len() {
+			out.Push(self.data[i] + other.data[i])
+			i += 1
+		}
+		.Ok(Matrix{ rows: self.rows; cols: self.cols; data: out })
+	}
+
+	/// Elementwise matrix subtraction `self - other`.
+
+	pub fun Sub(self, other: Matrix) -> Matrix ! String {
+		if self.rows != other.rows || self.cols != other.cols {
+			return .Err("linalg: matrix shape mismatch in Sub")
+		}
+		var out: List[F64] = []
+		var i: I64 = 0
+		for i < self.data.Len() {
+			out.Push(self.data[i] - other.data[i])
+			i += 1
+		}
+		.Ok(Matrix{ rows: self.rows; cols: self.cols; data: out })
+	}
+
+	/// Multiplies every element of `self` by scalar `factor`.
+
+	pub fun Scale(self, factor: F64) -> Matrix {
+		var out: List[F64] = []
+		for v in self.data {
+			out.Push(v * factor)
+		}
+		Matrix{ rows: self.rows; cols: self.cols; data: out }
+	}
+
+	/// Elementwise (Hadamard) product `self * other`.
+
+	pub fun Hadamard(self, other: Matrix) -> Matrix ! String {
+		if self.rows != other.rows || self.cols != other.cols {
+			return .Err("linalg: matrix shape mismatch in Hadamard")
+		}
+		var out: List[F64] = []
+		var i: I64 = 0
+		for i < self.data.Len() {
+			out.Push(self.data[i] * other.data[i])
+			i += 1
+		}
+		.Ok(Matrix{ rows: self.rows; cols: self.cols; data: out })
+	}
+
+	/// Matrix-matrix product `self * other`.
+
+	pub fun MatMul(self, other: Matrix) -> Matrix ! String {
+		MatMul(self, other)
+	}
+
+	/// Matrix-vector product `self * x`.
+
+	pub fun MatVec(self, x: Vector) -> Vector ! String {
+		MatVec(self, x)
+	}
+
+	/// Applies `ReLU(x) = max(0, x)` elementwise.
+
+	pub fun ReLU(self) -> Matrix {
+		var out: List[F64] = []
+		for v in self.data {
+			out.Push(if v > 0.0 { v } else { 0.0 })
+		}
+		Matrix{ rows: self.rows; cols: self.cols; data: out }
+	}
+}
+
+/// Computes the matrix-matrix product `a * b` (`(m x k) * (k x n) -> m x n`).
+pub fun MatMul(a: Matrix, b: Matrix) -> Matrix ! String {
+	if a.rows <= 0 || a.cols <= 0 || b.rows <= 0 || b.cols <= 0 {
+		return .Err("linalg: MatMul requires non-empty matrices")
+	}
+	if a.cols != b.rows {
+		return .Err("linalg: inner dimension mismatch in MatMul")
+	}
+	let m = a.rows
+	let kDim = a.cols
+	let n = b.cols
+	var out = Matrix.Zeros(m, n)
+	var i: I64 = 0
+	for i < m {
+		let aRowBase = i * kDim
+		let outRowBase = i * n
+		var p: I64 = 0
+		for p < kDim {
+			let aik = a.data[aRowBase + p]
+			if aik != 0.0 {
+				let bRowBase = p * n
+				var j: I64 = 0
+				for j < n {
+					let idx = outRowBase + j
+					out.data.Set(idx, out.data[idx] + aik * b.data[bRowBase + j])
+					j += 1
+				}
+			}
+			p += 1
+		}
+		i += 1
+	}
+	.Ok(out)
+}
+
+/// Computes the matrix-vector product `a * x` (`(m x n) * n -> m`).
+pub fun MatVec(a: Matrix, x: Vector) -> Vector ! String {
+	if a.rows <= 0 || a.cols <= 0 {
+		return .Err("linalg: MatVec requires a non-empty matrix")
+	}
+	if a.cols != x.Len() { return .Err("linalg: dimension mismatch in MatVec") }
+	var out: List[F64] = []
+	var i: I64 = 0
+	for i < a.rows {
+		let rowBase = i * a.cols
+		var sum = 0.0
+		var j: I64 = 0
+		for j < a.cols {
+			sum += a.data[rowBase + j] * x.data[j]
+			j += 1
+		}
+		out.Push(sum)
+		i += 1
+	}
+	.Ok(Vector{ data: out })
+}
+
+// ============================================================================
+// LU Decomposition with Partial Pivoting & Linear Solvers
+// ============================================================================
+
+/// Result of LU decomposition with partial pivoting (`P * A = L * U`).
+pub struct LuResult {
+	pub l: Matrix
+	pub u: Matrix
+	pub perm: List[I64]
+	pub pivotSign: I64
+}
+
+def LuResult {
+	/// Builds the explicit `n x n` row-permutation matrix `P` such that `P * A = L * U`.
+	pub fun PermutationMatrix(self) -> Matrix {
+		let n = self.perm.Len()
+		var p = Matrix.Zeros(n, n)
+		var i: I64 = 0
+		for i < n {
+			p.Set(i, self.perm[i], 1.0)
+			i += 1
+		}
+		p
+	}
+}
+
+fun ValidateSquareMatrix(a: Matrix, opName: String) -> I64 ! String {
+	if a.rows <= 0 || a.cols <= 0 {
+		return .Err("linalg: " + opName + " requires a non-empty matrix")
+	}
+	if a.rows != a.cols {
+		return .Err("linalg: " + opName + " requires a square matrix")
+	}
+	if a.data.Len() != a.rows * a.cols {
+		return .Err("linalg: " + opName + " encountered invalid matrix buffer length")
+	}
+	.Ok(a.rows)
+}
+
+/// Computes the LU decomposition with partial pivoting (`P * A = L * U`) of square matrix `a`.
+pub fun Lu(a: Matrix) -> LuResult ! String {
+	let n = try ValidateSquareMatrix(a, "Lu")
+	var u = a.Clone()
+	var l = Matrix.Zeros(n, n)
+	var perm: List[I64] = []
+	var i: I64 = 0
+	for i < n {
+		perm.Push(i)
+		i += 1
+	}
+	var pivotSign: I64 = 1
+
+	var k: I64 = 0
+	for k < n {
+		var pivotRow = k
+		var maxPivot = math.Abs(u.Get(k, k))
+		var r = k + 1
+		for r < n {
+			let cand = math.Abs(u.Get(r, k))
+			if cand > maxPivot {
+				maxPivot = cand
+				pivotRow = r
+			}
+			r += 1
+		}
+
+		if pivotRow != k {
+			var col: I64 = 0
+			for col < n {
+				let tmp = u.Get(k, col)
+				u.Set(k, col, u.Get(pivotRow, col))
+				u.Set(pivotRow, col, tmp)
+				col += 1
+			}
+			var lCol: I64 = 0
+			for lCol < k {
+				let tmpL = l.Get(k, lCol)
+				l.Set(k, lCol, l.Get(pivotRow, lCol))
+				l.Set(pivotRow, lCol, tmpL)
+				lCol += 1
+			}
+			perm.Swap(k, pivotRow)
+			pivotSign = -pivotSign
+		}
+
+		l.Set(k, k, 1.0)
+		let pivotVal = u.Get(k, k)
+		if math.Abs(pivotVal) > 0.0 {
+			var row = k + 1
+			for row < n {
+				let factor = u.Get(row, k) / pivotVal
+				l.Set(row, k, factor)
+				u.Set(row, k, 0.0)
+				var col = k + 1
+				for col < n {
+					u.Set(row, col, u.Get(row, col) - factor * u.Get(k, col))
+					col += 1
+				}
+				row += 1
+			}
+		} else {
+			var row = k + 1
+			for row < n {
+				l.Set(row, k, 0.0)
+				u.Set(row, k, 0.0)
+				row += 1
+			}
+		}
+		k += 1
+	}
+
+	.Ok(LuResult{
+		l: l
+		u: u
+		perm: perm
+		pivotSign: pivotSign
+	})
+}
+
+fun EnsureNonSingularLu(lu: LuResult, scale: F64) -> Bool ! String {
+	if scale == 0.0 { return .Err("linalg: singular matrix") }
+	let tol = 1e-12 * scale
+	let n = lu.u.rows
+	var i: I64 = 0
+	for i < n {
+		if math.Abs(lu.u.Get(i, i)) <= tol { return .Err("linalg: singular matrix") }
+		i += 1
+	}
+	.Ok(true)
+}
+
+fun LuSolveSingle(lu: LuResult, b: Vector) -> Vector {
+	let n = lu.u.rows
+	var y: List[F64] = []
+	var i: I64 = 0
+	for i < n {
+		var sum = b.data[lu.perm[i]]
+		var j: I64 = 0
+		for j < i {
+			sum -= lu.l.Get(i, j) * y[j]
+			j += 1
+		}
+		y.Push(sum)
+		i += 1
+	}
+
+	var x = Vector.Zeros(n)
+	var row = n - 1
+	for row >= 0 {
+		var sum = y[row]
+		var col = row + 1
+		for col < n {
+			sum -= lu.u.Get(row, col) * x.data[col]
+			col += 1
+		}
+		x.Set(row, sum / lu.u.Get(row, row))
+		row -= 1
+	}
+	x
+}
+
+/// Computes the determinant `det(a)` of square matrix `a` via partial-pivoting LU decomposition.
+pub fun Det(a: Matrix) -> F64 ! String {
+	let n = try ValidateSquareMatrix(a, "Det")
+	let scale = a.FrobeniusNorm()
+	if scale == 0.0 { return .Ok(0.0) }
+	let lu = try Lu(a)
+	let tol = 1e-12 * scale
+	var prod = lu.pivotSign as F64
+	var i: I64 = 0
+	for i < n {
+		let diag = lu.u.Get(i, i)
+		if math.Abs(diag) <= tol { return .Ok(0.0) }
+		prod *= diag
+		i += 1
+	}
+	.Ok(prod)
+}
+
+/// Solves the square linear system `a * x = b` via partial-pivoting LU decomposition.
+pub fun Solve(a: Matrix, b: Vector) -> Vector ! String {
+	let n = try ValidateSquareMatrix(a, "Solve")
+	if b.Len() != n {
+		return .Err("linalg: right-hand side length mismatch in Solve")
+	}
+	let scale = a.FrobeniusNorm()
+	let lu = try Lu(a)
+	_ = try EnsureNonSingularLu(lu, scale)
+	.Ok(LuSolveSingle(lu, b))
+}
+
+/// Solves the multi-right-hand-side linear system `a * X = b` (`(n x n) * (n x k) = (n x k)`).
+pub fun SolveMatrix(a: Matrix, b: Matrix) -> Matrix ! String {
+	let n = try ValidateSquareMatrix(a, "SolveMatrix")
+	if b.rows != n || b.cols <= 0 {
+		return .Err("linalg: right-hand side shape mismatch in SolveMatrix")
+	}
+	let scale = a.FrobeniusNorm()
+	let lu = try Lu(a)
+	_ = try EnsureNonSingularLu(lu, scale)
+
+	var out = Matrix.Zeros(n, b.cols)
+	var col: I64 = 0
+	for col < b.cols {
+		let rhs = b.Col(col)
+		let sol = LuSolveSingle(lu, rhs)
+		var row: I64 = 0
+		for row < n {
+			out.Set(row, col, sol.data[row])
+			row += 1
+		}
+		col += 1
+	}
+	.Ok(out)
+}
+
+/// Computes the matrix inverse `a^-1` via partial-pivoting LU decomposition, returning an error if `a` is singular.
+pub fun Inverse(a: Matrix) -> Matrix ! String {
+	let n = try ValidateSquareMatrix(a, "Inverse")
+	SolveMatrix(a, Matrix.Eye(n))
+}
+
+// ============================================================================
+// Cholesky Decomposition (Symmetric Positive-Definite)
+// ============================================================================
+
+/// Computes the lower-triangular Cholesky factor `L` of symmetric positive-definite matrix `a` (`a = L * L^T`).
+pub fun Cholesky(a: Matrix) -> Matrix ! String {
+	let n = try ValidateSquareMatrix(a, "Cholesky")
+	let scale = a.FrobeniusNorm()
+	if scale == 0.0 { return .Err("linalg: matrix is not positive definite") }
+	let symTol = 1e-10 * scale
+	var r: I64 = 0
+	for r < n {
+		var c = r + 1
+		for c < n {
+			if math.Abs(a.Get(r, c) - a.Get(c, r)) > symTol {
+				return .Err("linalg: Cholesky requires a symmetric matrix")
+			}
+			c += 1
+		}
+		r += 1
+	}
+
+	let pdTol = 1e-13 * scale
+	var l = Matrix.Zeros(n, n)
+	var i: I64 = 0
+	for i < n {
+		var j: I64 = 0
+		for j <= i {
+			var sum = 0.0
+			var k: I64 = 0
+			for k < j {
+				sum += l.Get(i, k) * l.Get(j, k)
+				k += 1
+			}
+			if i == j {
+				let diag = a.Get(i, i) - sum
+				if diag <= pdTol { return .Err("linalg: matrix is not positive definite") }
+				l.Set(i, i, SqrtAcc(diag))
+			} else {
+				let symVal = 0.5 * (a.Get(i, j) + a.Get(j, i))
+				l.Set(i, j, (symVal - sum) / l.Get(j, j))
+			}
+			j += 1
+		}
+		i += 1
+	}
+	.Ok(l)
+}
+
+// ============================================================================
+// Householder QR Decomposition & Linear Least Squares
+// ============================================================================
+
+/// Computes the full Householder QR decomposition `(Q_full, R_full)` (`Q_full`: `m x m`, `R_full`: `m x n`) for `m >= n`.
+pub fun QrFull(a: Matrix) -> struct(Matrix, Matrix) ! String {
+	if a.rows <= 0 || a.cols <= 0 {
+		return .Err("linalg: Qr requires a non-empty matrix")
+	}
+	if a.data.Len() != a.rows * a.cols {
+		return .Err("linalg: invalid matrix buffer length in Qr")
+	}
+	let m = a.rows
+	let n = a.cols
+	if m < n { return .Err("linalg: Qr requires rows >= cols (m >= n)") }
+
+	var q = Matrix.Eye(m)
+	var rMat = a.Clone()
+
+	var k: I64 = 0
+	for k < n {
+		let subLen = m - k
+		var x: List[F64] = []
+		var i: I64 = 0
+		for i < subLen {
+			x.Push(rMat.Get(k + i, k))
+			i += 1
+		}
+		let normX = ScaledL2Norm(x)
+		if normX > 0.0 {
+			let sign = if x[0] >= 0.0 { 1.0 } else { -1.0 }
+			x.Set(0, x[0] + sign * normX)
+			let normV = ScaledL2Norm(x)
+			if normV > 0.0 {
+				var vi: I64 = 0
+				for vi < subLen {
+					x.Set(vi, x[vi] / normV)
+					vi += 1
+				}
+
+				// Left-apply H_k = I - 2 * v * v^T to R[k..m, k..n]
+				var col = k
+				for col < n {
+					var dot = 0.0
+					var rowOff: I64 = 0
+					for rowOff < subLen {
+						dot += x[rowOff] * rMat.Get(k + rowOff, col)
+						rowOff += 1
+					}
+					let twoDot = 2.0 * dot
+					rowOff = 0
+					for rowOff < subLen {
+						let cur = rMat.Get(k + rowOff, col)
+						rMat.Set(k + rowOff, col, cur - twoDot * x[rowOff])
+						rowOff += 1
+					}
+					col += 1
+				}
+
+				// Clean exact zeros below the diagonal in column k
+				var subRow = k + 1
+				for subRow < m {
+					rMat.Set(subRow, k, 0.0)
+					subRow += 1
+				}
+
+				// Right-apply H_k to Q[0..m, k..m]: Q = Q * (I - 2 * v * v^T)
+				var qRow: I64 = 0
+				for qRow < m {
+					var dot = 0.0
+					var colOff: I64 = 0
+					for colOff < subLen {
+						dot += q.Get(qRow, k + colOff) * x[colOff]
+						colOff += 1
+					}
+					let twoDot = 2.0 * dot
+					colOff = 0
+					for colOff < subLen {
+						let cur = q.Get(qRow, k + colOff)
+						q.Set(qRow, k + colOff, cur - twoDot * x[colOff])
+						colOff += 1
+					}
+					qRow += 1
+				}
+			}
+		}
+
+		// Canonicalize R diagonal to be non-negative
+		if rMat.Get(k, k) < 0.0 {
+			var col = k
+			for col < n {
+				rMat.Set(k, col, -rMat.Get(k, col))
+				col += 1
+			}
+			var qRow: I64 = 0
+			for qRow < m {
+				q.Set(qRow, k, -q.Get(qRow, k))
+				qRow += 1
+			}
+		}
+		k += 1
+	}
+
+	.Ok(.(q, rMat))
+}
+
+/// Computes the thin (reduced) Householder QR decomposition `(Q, R)` (`Q`: `m x n` with `Q^T * Q = I_n`, `R`: `n x n` upper-triangular) for `m >= n`.
+pub fun Qr(a: Matrix) -> struct(Matrix, Matrix) ! String {
+	let full = try QrFull(a)
+	let m = a.rows
+	let n = a.cols
+	let qThin = full.0.Slice(0, m, 0, n)
+	let rThin = full.1.Slice(0, n, 0, n)
+	.Ok(.(qThin, rThin))
+}
+
+/// Solves the overdetermined or square linear least-squares problem `min_x ||a * x - b||_2` (`m >= n`) via Householder QR.
+pub fun LstSq(a: Matrix, b: Vector) -> Vector ! String {
+	if a.rows <= 0 || a.cols <= 0 {
+		return .Err("linalg: LstSq requires a non-empty matrix")
+	}
+	if a.rows < a.cols {
+		return .Err("linalg: LstSq requires rows >= cols (m >= n)")
+	}
+	if b.Len() != a.rows {
+		return .Err("linalg: right-hand side length mismatch in LstSq")
+	}
+	let scale = a.FrobeniusNorm()
+	if scale == 0.0 { return .Err("linalg: rank-deficient zero matrix in LstSq") }
+
+	let qr = try Qr(a)
+	let q = qr.0
+	let rMat = qr.1
+	let n = a.cols
+	let tol = 1e-12 * scale
+
+	var i: I64 = 0
+	for i < n {
+		if math.Abs(rMat.Get(i, i)) <= tol {
+			return .Err("linalg: rank-deficient matrix in LstSq")
+		}
+		i += 1
+	}
+
+	let qtb = try MatVec(q.Transpose(), b)
+	var x = Vector.Zeros(n)
+	var row = n - 1
+	for row >= 0 {
+		var sum = qtb.data[row]
+		var col = row + 1
+		for col < n {
+			sum -= rMat.Get(row, col) * x.data[col]
+			col += 1
+		}
+		x.Set(row, sum / rMat.Get(row, row))
+		row -= 1
+	}
+	.Ok(x)
+}
+
+// ============================================================================
+// Symmetric Eigenvalue & Eigenvector Solver (Cyclic Jacobi Rotations)
+// ============================================================================
+
+/// Computes sorted ascending eigenvalues and corresponding orthonormal eigenvectors (`A * V = V * Diag(lambda)`)
+/// of real symmetric matrix `a` using cyclic Jacobi rotations.
+pub fun EigenSymmetric(a: Matrix, maxIter: I64, tol: F64) -> struct(Vector, Matrix) ! String {
+	let n = try ValidateSquareMatrix(a, "EigenSymmetric")
+	if maxIter <= 0 { return .Err("linalg: EigenSymmetric requires maxIter > 0") }
+	let scale = a.FrobeniusNorm()
+	let symTol = if scale > 0.0 { 1e-10 * scale } else { 1e-12 }
+	var r: I64 = 0
+	for r < n {
+		var c = r + 1
+		for c < n {
+			if math.Abs(a.Get(r, c) - a.Get(c, r)) > symTol {
+				return .Err("linalg: EigenSymmetric requires a symmetric matrix")
+			}
+			c += 1
+		}
+		r += 1
+	}
+
+	let effTol = if tol > 0.0 { tol } else { 1e-12 * math.Max(1.0, scale) }
+	var d = Matrix.Zeros(n, n)
+	r = 0
+	for r < n {
+		d.Set(r, r, a.Get(r, r))
+		var c = r + 1
+		for c < n {
+			let avg = 0.5 * (a.Get(r, c) + a.Get(c, r))
+			d.Set(r, c, avg)
+			d.Set(c, r, avg)
+			c += 1
+		}
+		r += 1
+	}
+	var v = Matrix.Eye(n)
+
+	if n == 1 { return .Ok(.(Vector{ data: [d.Get(0, 0)] }, v)) }
+
+	var converged = false
+	var sweep: I64 = 0
+	for sweep < maxIter {
+		var maxOff = 0.0
+		var pCheck: I64 = 0
+		for pCheck < n - 1 {
+			var qCheck = pCheck + 1
+			for qCheck < n {
+				let off = math.Abs(d.Get(pCheck, qCheck))
+				if off > maxOff {
+					maxOff = off
+				}
+				qCheck += 1
+			}
+			pCheck += 1
+		}
+		if maxOff <= effTol {
+			converged = true
+			break
+		}
+
+		var p: I64 = 0
+		for p < n - 1 {
+			var q = p + 1
+			for q < n {
+				let apq = d.Get(p, q)
+				if math.Abs(apq) > 0.0 {
+					let app = d.Get(p, p)
+					let aqq = d.Get(q, q)
+					let tau = (aqq - app) / (2.0 * apq)
+					let root = Hypot(1.0, tau)
+					let t = if tau >= 0.0 { 1.0 / (tau + root) } else { -1.0 / (-tau + root) }
+					let c = 1.0 / Hypot(1.0, t)
+					let s = t * c
+
+					d.Set(p, p, app - t * apq)
+					d.Set(q, q, aqq + t * apq)
+					d.Set(p, q, 0.0)
+					d.Set(q, p, 0.0)
+
+					var k: I64 = 0
+					for k < n {
+						if k != p && k != q {
+							let dkp = d.Get(k, p)
+							let dkq = d.Get(k, q)
+							let newP = c * dkp - s * dkq
+							let newQ = s * dkp + c * dkq
+							d.Set(k, p, newP)
+							d.Set(p, k, newP)
+							d.Set(k, q, newQ)
+							d.Set(q, k, newQ)
+						}
+						k += 1
+					}
+
+					var row: I64 = 0
+					for row < n {
+						let vrp = v.Get(row, p)
+						let vrq = v.Get(row, q)
+						v.Set(row, p, c * vrp - s * vrq)
+						v.Set(row, q, s * vrp + c * vrq)
+						row += 1
+					}
+				}
+				q += 1
+			}
+			p += 1
+		}
+		sweep += 1
+	}
+
+	if !converged {
+		var maxOff = 0.0
+		var pCheck: I64 = 0
+		for pCheck < n - 1 {
+			var qCheck = pCheck + 1
+			for qCheck < n {
+				let off = math.Abs(d.Get(pCheck, qCheck))
+				if off > maxOff {
+					maxOff = off
+				}
+				qCheck += 1
+			}
+			pCheck += 1
+		}
+		if maxOff > effTol {
+			return .Err("linalg: EigenSymmetric failed to converge within maxIter")
+		}
+	}
+
+	// Extract eigenvalues and sort ascending while permuting eigenvector columns
+	var evals: List[F64] = []
+	var idx: I64 = 0
+	for idx < n {
+		evals.Push(d.Get(idx, idx))
+		idx += 1
+	}
+
+	var i: I64 = 0
+	for i < n - 1 {
+		var minIdx = i
+		var j = i + 1
+		for j < n {
+			if evals[j] < evals[minIdx] {
+				minIdx = j
+			}
+			j += 1
+		}
+		if minIdx != i {
+			evals.Swap(i, minIdx)
+			var row: I64 = 0
+			for row < n {
+				let tmp = v.Get(row, i)
+				v.Set(row, i, v.Get(row, minIdx))
+				v.Set(row, minIdx, tmp)
+				row += 1
+			}
+		}
+		i += 1
+	}
+
+	// Re-normalize each eigenvector column and fix canonical sign (largest-magnitude entry >= 0)
+	var col: I64 = 0
+	for col < n {
+		let colVec = v.Col(col)
+		let norm = colVec.NormL2()
+		if norm > 0.0 {
+			var maxIdx: I64 = 0
+			var maxAbs = math.Abs(colVec.data[0])
+			var rIdx: I64 = 1
+			for rIdx < n {
+				let aVal = math.Abs(colVec.data[rIdx])
+				if aVal > maxAbs {
+					maxAbs = aVal
+					maxIdx = rIdx
+				}
+				rIdx += 1
+			}
+			let sign = if colVec.data[maxIdx] < 0.0 { -1.0 } else { 1.0 }
+			let inv = sign / norm
+			rIdx = 0
+			for rIdx < n {
+				v.Set(rIdx, col, colVec.data[rIdx] * inv)
+				rIdx += 1
+			}
+		}
+		col += 1
+	}
+
+	.Ok(.(Vector{ data: evals }, v))
+}
+
+// ============================================================================
+// N-Dimensional Tensor & AI/ML Helpers
+// ============================================================================
+
+fun ComputeNumelChecked(shape: List[I64]) -> I64 ! String {
+	if shape.Len() == 0 {
+		return .Err("linalg: tensor shape must have at least one dimension")
+	}
+	var prod: I64 = 1
+	for d in shape {
+		if d <= 0 { return .Err("linalg: tensor shape dimensions must be positive") }
+		prod *= d
+	}
+	.Ok(prod)
+}
+
+fun ComputeStrides(shape: List[I64]) -> List[I64] {
+	let ndim = shape.Len()
+	var strides: List[I64] = []
+	var i: I64 = 0
+	for i < ndim {
+		strides.Push(1)
+		i += 1
+	}
+	var k = ndim - 2
+	for k >= 0 {
+		strides.Set(k, strides[k + 1] * shape[k + 1])
+		k -= 1
+	}
+	strides
+}
+
+fun FlatIndexFromCoords(shape: List[I64], indices: List[I64]) -> I64 {
+	let ndim = shape.Len()
+	var offset: I64 = 0
+	var stride: I64 = 1
+	var k = ndim - 1
+	for k >= 0 {
+		offset += indices[k] * stride
+		stride *= shape[k]
+		k -= 1
+	}
+	offset
+}
+
+/// Dense N-dimensional C-contiguous (row-major) floating-point tensor.
+pub struct Tensor {
+	pub shape: List[I64] = []
+	pub data: List[F64] = []
+}
+
+def Tensor {
+	/// Creates an N-dimensional tensor of `shape` filled with `0.0`.
+	pub fun Zeros(shape: List[I64]) -> Tensor {
+		Tensor.Full(shape, 0.0)
+	}
+
+	/// Creates an N-dimensional tensor of `shape` filled with `1.0`.
+
+	pub fun Ones(shape: List[I64]) -> Tensor {
+		Tensor.Full(shape, 1.0)
+	}
+
+	/// Creates an N-dimensional tensor of `shape` filled with `val`.
+
+	pub fun Full(shape: List[I64], val: F64) -> Tensor {
+		if shape.Len() == 0 { return Tensor{ shape: []; data: [] } }
+		var sCopy: List[I64] = []
+		var total: I64 = 1
+		for d in shape {
+			if d <= 0 { return Tensor{ shape: []; data: [] } }
+			sCopy.Push(d)
+			total *= d
+		}
+		var out: List[F64] = []
+		var i: I64 = 0
+		for i < total {
+			out.Push(val)
+			i += 1
+		}
+		Tensor{ shape: sCopy; data: out }
+	}
+
+	/// Constructs a `Tensor` from `shape` and flat row-major `data`, validating dimension product.
+
+	pub fun FromData(shape: List[I64], data: List[F64]) -> Tensor ! String {
+		let total = try ComputeNumelChecked(shape)
+		if data.Len() != total {
+			return .Err("linalg: data length does not match tensor shape numel")
+		}
+		var sCopy: List[I64] = []
+		for d in shape {
+			sCopy.Push(d)
+		}
+		var dCopy: List[F64] = []
+		for v in data {
+			dCopy.Push(v)
+		}
+		.Ok(Tensor{ shape: sCopy; data: dCopy })
+	}
+
+	/// Returns the number of tensor dimensions (rank).
+
+	pub fun Ndim(self) -> I64 {
+		self.shape.Len()
+	}
+
+	/// Returns the total number of scalar elements in `self`.
+
+	pub fun Numel(self) -> I64 {
+		self.data.Len()
+	}
+
+	/// Returns a deep copy of `self`.
+
+	pub fun Clone(self) -> Tensor {
+		var sCopy: List[I64] = []
+		for d in self.shape {
+			sCopy.Push(d)
+		}
+		var dCopy: List[F64] = []
+		for v in self.data {
+			dCopy.Push(v)
+		}
+		Tensor{ shape: sCopy; data: dCopy }
+	}
+
+	/// Returns `true` if `self` and `other` have identical shapes and all entries differ by at most `tol`.
+
+	pub fun ApproxEq(self, other: Tensor, tol: F64) -> Bool {
+		if self.shape.Len() != other.shape.Len() { return false }
+		var k: I64 = 0
+		for k < self.shape.Len() {
+			if self.shape[k] != other.shape[k] { return false }
+			k += 1
+		}
+		if self.data.Len() != other.data.Len() { return false }
+		var i: I64 = 0
+		for i < self.data.Len() {
+			if math.Abs(self.data[i] - other.data[i]) > tol { return false }
+			i += 1
+		}
+		true
+	}
+
+	/// Returns a tensor with the same data reshaped to `newShape` (supports at most one `-1` inferred dimension).
+
+	pub fun Reshape(self, newShape: List[I64]) -> Tensor ! String {
+		if newShape.Len() == 0 {
+			return .Err("linalg: Reshape requires at least one dimension")
+		}
+		let currentNumel = self.Numel()
+		var resolved: List[I64] = []
+		var inferIdx: I64 = -1
+		var knownProd: I64 = 1
+		var i: I64 = 0
+		for i < newShape.Len() {
+			let d = newShape[i]
+			if d == -1 {
+				if inferIdx >= 0 {
+					return .Err("linalg: Reshape allows at most one inferred (-1) dimension")
+				}
+				inferIdx = i
+				resolved.Push(1)
+			} else if d <= 0 {
+				return .Err("linalg: Reshape dimensions must be positive")
+			} else {
+				knownProd *= d
+				resolved.Push(d)
+			}
+			i += 1
+		}
+
+		if inferIdx >= 0 {
+			if currentNumel == 0 || currentNumel % knownProd != 0 {
+				return .Err("linalg: cannot infer dimension in Reshape for incompatible numel")
+			}
+			let inferred = currentNumel / knownProd
+			if inferred <= 0 {
+				return .Err("linalg: inferred Reshape dimension must be positive")
+			}
+			resolved.Set(inferIdx, inferred)
+		} else if knownProd != currentNumel {
+			return .Err("linalg: Reshape numel mismatch")
+		}
+
+		var dCopy: List[F64] = []
+		for v in self.data {
+			dCopy.Push(v)
+		}
+		.Ok(Tensor{ shape: resolved; data: dCopy })
+	}
+
+	/// Reads the scalar element at multi-dimensional `indices`.
+
+	pub fun Get(self, indices: List[I64]) -> F64 {
+		let idx = FlatIndexFromCoords(self.shape, indices)
+		self.data[idx]
+	}
+
+	/// Updates the scalar element at multi-dimensional `indices` to `val`.
+
+	pub fun Set(var self, indices: List[I64], val: F64) {
+		let idx = FlatIndexFromCoords(self.shape, indices)
+		self.data.Set(idx, val)
+	}
+
+	/// NumPy-style broadcasted elementwise addition `self + other`.
+
+	pub fun Add(self, other: Tensor) -> Tensor ! String {
+		BroadcastAdd(self, other)
+	}
+
+	/// NumPy-style broadcasted elementwise multiplication `self * other`.
+
+	pub fun Mul(self, other: Tensor) -> Tensor ! String {
+		BroadcastMul(self, other)
+	}
+
+	/// Alias for NumPy-style broadcasted elementwise addition `self + other`.
+
+	pub fun BroadcastAdd(self, other: Tensor) -> Tensor ! String {
+		BroadcastAdd(self, other)
+	}
+
+	/// Alias for NumPy-style broadcasted elementwise multiplication `self * other`.
+
+	pub fun BroadcastMul(self, other: Tensor) -> Tensor ! String {
+		BroadcastMul(self, other)
+	}
+
+	/// Multiplies every element of `self` by scalar `factor`.
+
+	pub fun Scale(self, factor: F64) -> Tensor {
+		var sCopy: List[I64] = []
+		for d in self.shape {
+			sCopy.Push(d)
+		}
+		var out: List[F64] = []
+		for v in self.data {
+			out.Push(v * factor)
+		}
+		Tensor{ shape: sCopy; data: out }
+	}
+
+	/// Sums elements along `axis` (supports negative axis indexing; reduces 1D `[N]` to `[1]`).
+
+	pub fun SumAxis(self, axis: I64) -> Tensor ! String {
+		let ndim = self.Ndim()
+		if ndim == 0 || self.Numel() == 0 {
+			return .Err("linalg: SumAxis on empty tensor")
+		}
+		let ax = if axis < 0 { ndim + axis } else { axis }
+		if ax < 0 || ax >= ndim { return .Err("linalg: axis out of bounds in SumAxis") }
+
+		var outer: I64 = 1
+		var k: I64 = 0
+		for k < ax {
+			outer *= self.shape[k]
+			k += 1
+		}
+		let reduceLen = self.shape[ax]
+		var inner: I64 = 1
+		k = ax + 1
+		for k < ndim {
+			inner *= self.shape[k]
+			k += 1
+		}
+
+		var outShape: List[I64] = []
+		k = 0
+		for k < ndim {
+			if k != ax {
+				outShape.Push(self.shape[k])
+			}
+			k += 1
+		}
+		if outShape.Len() == 0 {
+			outShape.Push(1)
+		}
+
+		let outLen = outer * inner
+		var outData: List[F64] = []
+		var idx: I64 = 0
+		for idx < outLen {
+			outData.Push(0.0)
+			idx += 1
+		}
+
+		var o: I64 = 0
+		for o < outer {
+			var r: I64 = 0
+			for r < reduceLen {
+				let base = (o * reduceLen + r) * inner
+				let outBase = o * inner
+				var inIdx: I64 = 0
+				for inIdx < inner {
+					let dst = outBase + inIdx
+					outData.Set(dst, outData[dst] + self.data[base + inIdx])
+					inIdx += 1
+				}
+				r += 1
+			}
+			o += 1
+		}
+
+		.Ok(Tensor{ shape: outShape; data: outData })
+	}
+
+	/// Computes the arithmetic mean along `axis` (supports negative axis indexing; reduces 1D `[N]` to `[1]`).
+
+	pub fun MeanAxis(self, axis: I64) -> Tensor ! String {
+		let ndim = self.Ndim()
+		let ax = if axis < 0 { ndim + axis } else { axis }
+		let summed = try self.SumAxis(axis)
+		let count = self.shape[ax] as F64
+		.Ok(summed.Scale(1.0 / count))
+	}
+
+	/// Applies `ReLU(x) = max(0, x)` elementwise.
+
+	pub fun ReLU(self) -> Tensor {
+		ReLU(self)
+	}
+}
+
+fun BroadcastBinaryOp(a: Tensor, b: Tensor, isMul: Bool) -> Tensor ! String {
+	let na = a.Ndim()
+	let nb = b.Ndim()
+	if na == 0 || nb == 0 || a.Numel() == 0 || b.Numel() == 0 {
+		return .Err("linalg: cannot broadcast empty tensor")
+	}
+	let rank = math.MaxI64(na, nb)
+	var aPad: List[I64] = []
+	var bPad: List[I64] = []
+	var outShape: List[I64] = []
+
+	var k: I64 = 0
+	for k < rank {
+		let da = if k < rank - na { 1 } else { a.shape[k - (rank - na)] }
+		let db = if k < rank - nb { 1 } else { b.shape[k - (rank - nb)] }
+		if da <= 0 || db <= 0 {
+			return .Err("linalg: invalid non-positive dimension in broadcast")
+		}
+		if da != db && da != 1 && db != 1 {
+			return .Err("linalg: incompatible tensor shapes for broadcasting")
+		}
+		aPad.Push(da)
+		bPad.Push(db)
+		outShape.Push(math.MaxI64(da, db))
+		k += 1
+	}
+
+	let aContig = ComputeStrides(aPad)
+	let bContig = ComputeStrides(bPad)
+	var aStrides: List[I64] = []
+	var bStrides: List[I64] = []
+	k = 0
+	for k < rank {
+		aStrides.Push(if aPad[k] == 1 { 0 } else { aContig[k] })
+		bStrides.Push(if bPad[k] == 1 { 0 } else { bContig[k] })
+		k += 1
+	}
+
+	let outNumel = try ComputeNumelChecked(outShape)
+	var coords: List[I64] = []
+	k = 0
+	for k < rank {
+		coords.Push(0)
+		k += 1
+	}
+
+	var outData: List[F64] = []
+	var flat: I64 = 0
+	for flat < outNumel {
+		var aOff: I64 = 0
+		var bOff: I64 = 0
+		var d: I64 = 0
+		for d < rank {
+			let c = coords[d]
+			aOff += c * aStrides[d]
+			bOff += c * bStrides[d]
+			d += 1
+		}
+		let av = a.data[aOff]
+		let bv = b.data[bOff]
+		outData.Push(if isMul { av * bv } else { av + bv })
+
+		// Advance multi-dimensional odometer
+		var axis = rank - 1
+		for axis >= 0 {
+			let nextCoord = coords[axis] + 1
+			if nextCoord < outShape[axis] {
+				coords.Set(axis, nextCoord)
+				break
+			}
+			coords.Set(axis, 0)
+			axis -= 1
+		}
+		flat += 1
+	}
+
+	.Ok(Tensor{ shape: outShape; data: outData })
+}
+
+/// Computes NumPy-style broadcasted elementwise tensor addition `a + b`.
+pub fun BroadcastAdd(a: Tensor, b: Tensor) -> Tensor ! String {
+	BroadcastBinaryOp(a, b, false)
+}
+
+/// Computes NumPy-style broadcasted elementwise tensor multiplication `a * b`.
+pub fun BroadcastMul(a: Tensor, b: Tensor) -> Tensor ! String {
+	BroadcastBinaryOp(a, b, true)
+}
+
+/// Computes numerically stable softmax `exp(v_i - max(v)) / sum_j exp(v_j - max(v))` for `v`.
+pub fun Softmax(v: Vector) -> Vector {
+	let n = v.Len()
+	if n == 0 { return Vector{ data: [] } }
+	var maxVal = v.data[0]
+	var i: I64 = 1
+	for i < n {
+		if v.data[i] > maxVal {
+			maxVal = v.data[i]
+		}
+		i += 1
+	}
+	var exps: List[F64] = []
+	var sumExp = 0.0
+	i = 0
+	for i < n {
+		let e = math.Exp(v.data[i] - maxVal)
+		exps.Push(e)
+		sumExp += e
+		i += 1
+	}
+	if sumExp == 0.0 { return Vector.Full(n, 1.0 / n as F64) }
+	var out: List[F64] = []
+	for e in exps {
+		out.Push(e / sumExp)
+	}
+	Vector{ data: out }
+}
+
+/// Applies `ReLU(x) = max(0, x)` elementwise to an N-dimensional `Tensor`.
+pub fun ReLU(t: Tensor) -> Tensor {
+	var sCopy: List[I64] = []
+	for d in t.shape {
+		sCopy.Push(d)
+	}
+	var out: List[F64] = []
+	for v in t.data {
+		out.Push(if v > 0.0 { v } else { 0.0 })
+	}
+	Tensor{ shape: sCopy; data: out }
+}
+
+/// Applies `ReLU(x) = max(0, x)` elementwise to a 1D `Vector`.
+pub fun ReLUVector(v: Vector) -> Vector {
+	var out: List[F64] = []
+	for x in v.data {
+		out.Push(if x > 0.0 { x } else { 0.0 })
+	}
+	Vector{ data: out }
+}

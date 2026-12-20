@@ -43,7 +43,6 @@ fun TestVectorOperations(t: ^testing.Test) {
 	AssertClose(t, huge.NormL2(), 5e200, 1e187, "huge L2 norm without overflow")
 
 	let unit = match v.Normalize() {
-
 		.Ok(u) => u
 		.Err(e) => {
 			t.Fail(e)
@@ -71,7 +70,6 @@ fun TestVectorOperations(t: ^testing.Test) {
 	}
 
 	let added = match a.Add(b) {
-
 		.Ok(r) => r
 		.Err(e) => {
 			t.Fail(e)
@@ -82,7 +80,6 @@ fun TestVectorOperations(t: ^testing.Test) {
 	t.Assert(added.ApproxEq(Vector.New([5.0, 1.0, 5.0, 4.5]), 1e-15), "vector Add")
 
 	let subbed = match a.Sub(b) {
-
 		.Ok(r) => r
 		.Err(e) => {
 			t.Fail(e)
@@ -93,7 +90,6 @@ fun TestVectorOperations(t: ^testing.Test) {
 	t.Assert(subbed.ApproxEq(Vector.New([-3.0, 3.0, 1.0, 3.5]), 1e-15), "vector Sub")
 
 	let had = match a.Hadamard(b) {
-
 		.Ok(r) => r
 		.Err(e) => {
 			t.Fail(e)
@@ -168,19 +164,16 @@ fun TestMatrixViewsAndArithmetic(t: ^testing.Test) {
 	AssertClose(t, diag.Get(0, 2), 0.0, 1e-15, "Diag off-diagonal entry")
 
 	let a = match Matrix.FromRows([[1.0, 2.0, 3.0], [4.0, -1.0, 2.0]]) {
-
 		.Ok(mat) => mat
 		.Err(_) => Matrix.Zeros(0, 0)
 	}
 
 	let b = match Matrix.FromRows([[2.0, 0.0], [1.0, 3.0], [-1.0, 4.0]]) {
-
 		.Ok(mat) => mat
 		.Err(_) => Matrix.Zeros(0, 0)
 	}
 
 	let prod = match MatMul(a, b) {
-
 		.Ok(mat) => mat
 		.Err(e) => {
 			t.Fail(e)
@@ -189,7 +182,6 @@ fun TestMatrixViewsAndArithmetic(t: ^testing.Test) {
 	}
 
 	let expectedProd = match Matrix.FromRows([[1.0, 18.0], [5.0, 5.0]]) {
-
 		.Ok(mat) => mat
 		.Err(_) => Matrix.Zeros(0, 0)
 	}
@@ -197,7 +189,6 @@ fun TestMatrixViewsAndArithmetic(t: ^testing.Test) {
 	t.Assert(prod.ApproxEq(expectedProd, 1e-14), "MatMul (2x3)*(3x2)")
 
 	let mv = match MatVec(a, Vector.New([2.0, -1.0, 3.0])) {
-
 		.Ok(vec) => vec
 		.Err(e) => {
 			t.Fail(e)
@@ -227,7 +218,6 @@ fun TestLuDecompositionSolveAndInverse(t: ^testing.Test) {
 	}
 
 	let lu = match Lu(a) {
-
 		.Ok(res) => res
 		.Err(e) => {
 			t.Fail(e)
@@ -370,7 +360,6 @@ fun TestCholeskyDecomposition(t: ^testing.Test) {
 	}
 
 	let l = match Cholesky(spd) {
-
 		.Ok(mat) => mat
 		.Err(e) => {
 			t.Fail(e)
@@ -379,7 +368,6 @@ fun TestCholeskyDecomposition(t: ^testing.Test) {
 	}
 
 	let expectedL = match Matrix.FromRows([[2.0, 0.0, 0.0], [6.0, 1.0, 0.0], [-8.0, 5.0, 3.0]]) {
-
 		.Ok(mat) => mat
 		.Err(_) => Matrix.Zeros(0, 0)
 	}
@@ -387,7 +375,6 @@ fun TestCholeskyDecomposition(t: ^testing.Test) {
 	t.Assert(l.ApproxEq(expectedL, 1e-12), "exact Cholesky factor L")
 
 	let reconstructed = match MatMul(l, l.Transpose()) {
-
 		.Ok(mat) => mat
 		.Err(e) => {
 			t.Fail(e)
@@ -433,7 +420,6 @@ fun TestHouseholderQrAndLeastSquares(t: ^testing.Test) {
 	}
 
 	let qr = match Qr(a) {
-
 		.Ok(pair) => pair
 		.Err(e) => {
 			t.Fail(e)
@@ -468,7 +454,6 @@ fun TestHouseholderQrAndLeastSquares(t: ^testing.Test) {
 	t.Assert(qtq.ApproxEq(Matrix.Eye(3), 1e-12), "Q^T * Q == I")
 
 	let qrProd = match MatMul(q, rMat) {
-
 		.Ok(mat) => mat
 		.Err(_) => Matrix.Zeros(0, 0)
 	}
@@ -520,7 +505,6 @@ fun TestJacobiEigenSymmetric(t: ^testing.Test) {
 	}
 
 	let eig = match EigenSymmetric(sym, 100, 1e-13) {
-
 		.Ok(pair) => pair
 		.Err(e) => {
 			t.Fail(e)
@@ -609,7 +593,6 @@ fun TestTensorBroadcastingReductionsAndAiHelpers(t: ^testing.Test) {
 	b.Set([0, 3, 0], 400.0)
 
 	let sum3d = match BroadcastAdd(a, b) {
-
 		.Ok(ts) => ts
 		.Err(e) => {
 			t.Fail(e)
@@ -624,7 +607,6 @@ fun TestTensorBroadcastingReductionsAndAiHelpers(t: ^testing.Test) {
 	t.Equal(sum3d.shape[2], 3)
 
 	let mul3d = match BroadcastMul(a, b) {
-
 		.Ok(ts) => ts
 		.Err(e) => {
 			t.Fail(e)
@@ -678,7 +660,6 @@ fun TestTensorBroadcastingReductionsAndAiHelpers(t: ^testing.Test) {
 	AssertClose(t, sumAx0.Get([2, 1]), sum3d.Get([0, 2, 1]) + sum3d.Get([1, 2, 1]), 1e-14, "SumAxis(0)")
 
 	let meanAx1 = match sum3d.MeanAxis(1) {
-
 		.Ok(ts) => ts
 		.Err(e) => {
 			t.Fail(e)
@@ -692,7 +673,6 @@ fun TestTensorBroadcastingReductionsAndAiHelpers(t: ^testing.Test) {
 	AssertClose(t, meanAx1.Get([1, 2]), manualMean, 1e-14, "MeanAxis(1)")
 
 	let sumLast = match sum3d.SumAxis(-1) {
-
 		.Ok(ts) => ts
 		.Err(e) => {
 			t.Fail(e)
@@ -712,7 +692,6 @@ fun TestTensorBroadcastingReductionsAndAiHelpers(t: ^testing.Test) {
 	AssertClose(t, probs.Get(2) / probs.Get(1), math.E, 1e-12, "Softmax exp ratio")
 
 	let actIn = match Tensor.FromData([2, 3], [-3.5, 0.0, 2.25, -0.1, 4.0, -9.0]) {
-
 		.Ok(ts) => ts
 		.Err(_) => Tensor.Zeros([1])
 	}
@@ -1195,13 +1174,11 @@ fun TestConditionNumberAndIllConditionedSolve(t: ^testing.Test) {
 	AssertClose(t, condId, 3.0, 1e-12, "Frobenius condition number of I_3 == 3")
 
 	let diag = match Matrix.FromRows([[1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 4.0]]) {
-
 		.Ok(mat) => mat
 		.Err(_) => Matrix.Zeros(0, 0)
 	}
 
 	let condDiag = match Cond(diag) {
-
 		.Ok(c) => c
 		.Err(e) => {
 			t.Fail(e)
@@ -1213,13 +1190,11 @@ fun TestConditionNumberAndIllConditionedSolve(t: ^testing.Test) {
 	AssertClose(t, condDiag, 5.25, 1e-12, "Frobenius cond(diag(1,2,4)) == 5.25")
 
 	let rot = match Matrix.FromRows([[0.0, -1.0], [1.0, 0.0]]) {
-
 		.Ok(mat) => mat
 		.Err(_) => Matrix.Zeros(0, 0)
 	}
 
 	let condRot = match Cond(rot) {
-
 		.Ok(c) => c
 		.Err(e) => {
 			t.Fail(e)
@@ -1314,4 +1289,121 @@ fun TestConditionNumberAndIllConditionedSolve(t: ^testing.Test) {
 		.Err(_) => Matrix.Zeros(0, 0)
 	}
 	t.Assert(sparseProd.ApproxEq(sparseExp, 1e-14), "sparse MatMul zero-skip matches expected")
+}
+
+@Test
+fun TestMatMulBlockedRectangularAndEdgeCases(t: ^testing.Test) {
+	// Non-multiple dimensions spanning multiple 32x32 cache tiles (including tail tiles).
+	let m: I64 = 35
+	let kDim: I64 = 37
+	let n: I64 = 33
+	let ad: List[F64] = []
+	let bd: List[F64] = []
+	var i: I64 = 0
+	for i < m {
+		var p: I64 = 0
+		for p < kDim {
+			let v = ((i * 7 + p * 13) % 29) as F64 - 14.0
+			ad.Push(if p == 5 { 0.0 } else { v * 0.25 })
+			p += 1
+		}
+		i += 1
+	}
+	i = 0
+	for i < kDim {
+		var j: I64 = 0
+		for j < n {
+			let v = ((i * 11 + j * 17) % 31) as F64 - 15.0
+			bd.Push(if i == 9 { 0.0 } else { v * 0.125 })
+			j += 1
+		}
+		i += 1
+	}
+	let aMat = match Matrix.FromFlat(m, kDim, ad) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	let bMat = match Matrix.FromFlat(kDim, n, bd) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	let got = match MatMul(aMat, bMat) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	// Independent Naive reference multiplication.
+	var expected = Matrix.Zeros(m, n)
+	i = 0
+	for i < m {
+		var j: I64 = 0
+		for j < n {
+			var sum = 0.0
+			var p: I64 = 0
+			for p < kDim {
+				let aik = aMat.Get(i, p)
+				if aik != 0.0 {
+					sum += aik * bMat.Get(p, j)
+				}
+				p += 1
+			}
+			expected.Set(i, j, sum)
+			j += 1
+		}
+		i += 1
+	}
+	t.Equal(got.rows, m)
+	t.Equal(got.cols, n)
+	t.Assert(got.ApproxEq(expected, 1e-12), "blocked MatMul matches reference on 35x37 * 37x33")
+
+	// Exact tile-boundary square product (32x32) is identity and zero-friendly.
+	let eye32 = Matrix.Eye(32)
+	let eyeProd = match MatMul(eye32, eye32) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	t.Assert(eyeProd.ApproxEq(eye32, 1e-15), "blocked MatMul I32 * I32 == I32")
+	if let .Ok(zeroProd) = MatMul(Matrix.Zeros(32, 32), eye32) {
+		t.Assert(zeroProd.ApproxEq(Matrix.Zeros(32, 32), 1e-15), "blocked MatMul zero * I32 == zero")
+	}
+
+	// Vector-like rectangular edge cases: row * col (1x40 * 40x1) and col * row (40x1 * 1x40).
+	var rowVec = Matrix.Zeros(1, 40)
+	var colVec = Matrix.Zeros(40, 1)
+	var idx: I64 = 0
+	for idx < 40 {
+		rowVec.Set(0, idx, (idx + 1) as F64)
+		colVec.Set(idx, 0, 1.0)
+		idx += 1
+	}
+	let dot = match MatMul(rowVec, colVec) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	t.Equal(dot.rows, 1)
+	t.Equal(dot.cols, 1)
+	AssertClose(t, dot.Get(0, 0), 820.0, 1e-12, "MatMul 1x40 * 40x1 dot")
+	let outer = match MatMul(colVec, rowVec) {
+		.Ok(mat) => mat
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	AssertClose(t, outer.Get(39, 39), 40.0, 1e-12, "MatMul 40x1 * 1x40 outer")
+	AssertClose(t, outer.Get(0, 0), 1.0, 1e-12, "MatMul outer (0,0)")
 }

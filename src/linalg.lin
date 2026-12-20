@@ -10,6 +10,9 @@
 
 import core.math
 
+// Cache-blocking tile edge for MatMul (fits 32x32 F64 tiles in L1 data cache).
+const MATMUL_BLOCK: I64 = 32
+
 /// Computes `sqrt(x)` with full IEEE-754 double precision across the entire `F64` exponent range.
 pub fun SqrtAcc(x: F64) -> F64 {
 	if x <= 0.0 { return 0.0 }
@@ -704,25 +707,40 @@ pub fun MatMul(a: Matrix, b: Matrix) -> Matrix ! String {
 	let bd = b.data
 	var out = Matrix.Zeros(m, n)
 	let od = out.data
-	var i: I64 = 0
-	for i < m {
-		let aRowBase = i * kDim
-		let outRowBase = i * n
-		var p: I64 = 0
-		for p < kDim {
-			let aik = ad[aRowBase + p]
-			if aik != 0.0 {
-				let bRowBase = p * n
-				var j: I64 = 0
-				for j < n {
-					let idx = outRowBase + j
-					od[idx] = od[idx] + aik * bd[bRowBase + j]
-					j += 1
+	var iBlock: I64 = 0
+	for iBlock < m {
+		let iEnd = if iBlock + MATMUL_BLOCK < m { iBlock + MATMUL_BLOCK } else { m }
+		var pBlock: I64 = 0
+		for pBlock < kDim {
+			let pEnd = if pBlock + MATMUL_BLOCK < kDim { pBlock + MATMUL_BLOCK } else { kDim }
+			var jBlock: I64 = 0
+			for jBlock < n {
+				let jEnd = if jBlock + MATMUL_BLOCK < n { jBlock + MATMUL_BLOCK } else { n }
+				var i = iBlock
+				for i < iEnd {
+					let aRowBase = i * kDim
+					let outRowBase = i * n
+					var p = pBlock
+					for p < pEnd {
+						let aik = ad[aRowBase + p]
+						if aik != 0.0 {
+							let bRowBase = p * n
+							var j = jBlock
+							for j < jEnd {
+								let idx = outRowBase + j
+								od[idx] = od[idx] + aik * bd[bRowBase + j]
+								j += 1
+							}
+						}
+						p += 1
+					}
+					i += 1
 				}
+				jBlock = jEnd
 			}
-			p += 1
+			pBlock = pEnd
 		}
-		i += 1
+		iBlock = iEnd
 	}
 	.Ok(out)
 }

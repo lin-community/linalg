@@ -561,15 +561,20 @@ def Matrix {
 		if self.rows <= 0 || self.cols <= 0 {
 			return Matrix{ rows: 0; cols: 0; data: [] }
 		}
-		var out = Matrix.Zeros(self.cols, self.rows)
-		var r: I64 = 0
-		for r < self.rows {
-			var c: I64 = 0
-			for c < self.cols {
-				out.Set(c, r, self.Get(r, c))
-				c += 1
+		let rows = self.rows
+		let cols = self.cols
+		let ad = self.data
+		var out = Matrix.Zeros(cols, rows)
+		let od = out.data
+		var c: I64 = 0
+		for c < cols {
+			let outBase = c * rows
+			var r: I64 = 0
+			for r < rows {
+				od[outBase + r] = ad[r * cols + c]
+				r += 1
 			}
-			r += 1
+			c += 1
 		}
 		out
 	}
@@ -695,20 +700,23 @@ pub fun MatMul(a: Matrix, b: Matrix) -> Matrix ! String {
 	let m = a.rows
 	let kDim = a.cols
 	let n = b.cols
+	let ad = a.data
+	let bd = b.data
 	var out = Matrix.Zeros(m, n)
+	let od = out.data
 	var i: I64 = 0
 	for i < m {
 		let aRowBase = i * kDim
 		let outRowBase = i * n
 		var p: I64 = 0
 		for p < kDim {
-			let aik = a.data[aRowBase + p]
+			let aik = ad[aRowBase + p]
 			if aik != 0.0 {
 				let bRowBase = p * n
 				var j: I64 = 0
 				for j < n {
 					let idx = outRowBase + j
-					out.data.Set(idx, out.data[idx] + aik * b.data[bRowBase + j])
+					od[idx] = od[idx] + aik * bd[bRowBase + j]
 					j += 1
 				}
 			}
@@ -725,6 +733,8 @@ pub fun MatVec(a: Matrix, x: Vector) -> Vector ! String {
 		return .Err("linalg: MatVec requires a non-empty matrix")
 	}
 	if a.cols != x.Len() { return .Err("linalg: dimension mismatch in MatVec") }
+	let ad = a.data
+	let xd = x.data
 	var out: List[F64] = []
 	var i: I64 = 0
 	for i < a.rows {
@@ -732,7 +742,7 @@ pub fun MatVec(a: Matrix, x: Vector) -> Vector ! String {
 		var sum = 0.0
 		var j: I64 = 0
 		for j < a.cols {
-			sum += a.data[rowBase + j] * x.data[j]
+			sum += ad[rowBase + j] * xd[j]
 			j += 1
 		}
 		out.Push(sum)
@@ -785,6 +795,8 @@ pub fun Lu(a: Matrix) -> LuResult ! String {
 	let n = try ValidateSquareMatrix(a, "Lu")
 	var u = a.Clone()
 	var l = Matrix.Zeros(n, n)
+	let ud = u.data
+	let ld = l.data
 	var perm: List[I64] = []
 	var i: I64 = 0
 	for i < n {
@@ -796,10 +808,10 @@ pub fun Lu(a: Matrix) -> LuResult ! String {
 	var k: I64 = 0
 	for k < n {
 		var pivotRow = k
-		var maxPivot = math.Abs(u.Get(k, k))
+		var maxPivot = math.Abs(ud[k * n + k])
 		var r = k + 1
 		for r < n {
-			let cand = math.Abs(u.Get(r, k))
+			let cand = math.Abs(ud[r * n + k])
 			if cand > maxPivot {
 				maxPivot = cand
 				pivotRow = r
@@ -807,36 +819,40 @@ pub fun Lu(a: Matrix) -> LuResult ! String {
 			r += 1
 		}
 
+		let kRowBase = k * n
 		if pivotRow != k {
+			let pRowBase = pivotRow * n
 			var col: I64 = 0
 			for col < n {
-				let tmp = u.Get(k, col)
-				u.Set(k, col, u.Get(pivotRow, col))
-				u.Set(pivotRow, col, tmp)
+				let tmp = ud[kRowBase + col]
+				ud[kRowBase + col] = ud[pRowBase + col]
+				ud[pRowBase + col] = tmp
 				col += 1
 			}
 			var lCol: I64 = 0
 			for lCol < k {
-				let tmpL = l.Get(k, lCol)
-				l.Set(k, lCol, l.Get(pivotRow, lCol))
-				l.Set(pivotRow, lCol, tmpL)
+				let tmpL = ld[kRowBase + lCol]
+				ld[kRowBase + lCol] = ld[pRowBase + lCol]
+				ld[pRowBase + lCol] = tmpL
 				lCol += 1
 			}
 			perm.Swap(k, pivotRow)
 			pivotSign = -pivotSign
 		}
 
-		l.Set(k, k, 1.0)
-		let pivotVal = u.Get(k, k)
+		ld[kRowBase + k] = 1.0
+		let pivotVal = ud[kRowBase + k]
 		if math.Abs(pivotVal) > 0.0 {
+			let invPivot = 1.0 / pivotVal
 			var row = k + 1
 			for row < n {
-				let factor = u.Get(row, k) / pivotVal
-				l.Set(row, k, factor)
-				u.Set(row, k, 0.0)
+				let rowBase = row * n
+				let factor = ud[rowBase + k] * invPivot
+				ld[rowBase + k] = factor
+				ud[rowBase + k] = 0.0
 				var col = k + 1
 				for col < n {
-					u.Set(row, col, u.Get(row, col) - factor * u.Get(k, col))
+					ud[rowBase + col] = ud[rowBase + col] - factor * ud[kRowBase + col]
 					col += 1
 				}
 				row += 1
@@ -844,8 +860,9 @@ pub fun Lu(a: Matrix) -> LuResult ! String {
 		} else {
 			var row = k + 1
 			for row < n {
-				l.Set(row, k, 0.0)
-				u.Set(row, k, 0.0)
+				let rowBase = row * n
+				ld[rowBase + k] = 0.0
+				ud[rowBase + k] = 0.0
 				row += 1
 			}
 		}
@@ -963,6 +980,19 @@ pub fun Inverse(a: Matrix) -> Matrix ! String {
 	SolveMatrix(a, Matrix.Eye(n))
 }
 
+/// Computes the Frobenius-norm condition number `||a||_F * ||a^-1||_F` of square matrix `a`.
+/// Returns an error for non-square, zero, or singular matrices.
+pub fun Cond(a: Matrix) -> F64 ! String {
+	let n = try ValidateSquareMatrix(a, "Cond")
+	_ = n
+	let normA = a.FrobeniusNorm()
+	if normA == 0.0 {
+		return .Err("linalg: condition number is infinite for zero matrix")
+	}
+	let inv = try Inverse(a)
+	.Ok(normA * inv.FrobeniusNorm())
+}
+
 // ============================================================================
 // Cholesky Decomposition (Symmetric Positive-Definite)
 // ============================================================================
@@ -987,23 +1017,27 @@ pub fun Cholesky(a: Matrix) -> Matrix ! String {
 
 	let pdTol = 1e-13 * scale
 	var l = Matrix.Zeros(n, n)
+	let ad = a.data
+	let ld = l.data
 	var i: I64 = 0
 	for i < n {
+		let iBase = i * n
 		var j: I64 = 0
 		for j <= i {
+			let jBase = j * n
 			var sum = 0.0
 			var k: I64 = 0
 			for k < j {
-				sum += l.Get(i, k) * l.Get(j, k)
+				sum += ld[iBase + k] * ld[jBase + k]
 				k += 1
 			}
 			if i == j {
-				let diag = a.Get(i, i) - sum
+				let diag = ad[iBase + i] - sum
 				if diag <= pdTol { return .Err("linalg: matrix is not positive definite") }
-				l.Set(i, i, SqrtAcc(diag))
+				ld[iBase + i] = SqrtAcc(diag)
 			} else {
-				let symVal = 0.5 * (a.Get(i, j) + a.Get(j, i))
-				l.Set(i, j, (symVal - sum) / l.Get(j, j))
+				let symVal = 0.5 * (ad[iBase + j] + ad[jBase + i])
+				ld[iBase + j] = (symVal - sum) / ld[jBase + j]
 			}
 			j += 1
 		}

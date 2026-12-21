@@ -492,10 +492,8 @@ def Matrix {
 	/// Returns a deep copy of `self`.
 
 	pub fun Clone(self) -> Matrix {
-		var out: List[F64] = []
-		for v in self.data {
-			out.Push(v)
-		}
+		var out: List[F64] = List[F64].WithCapacity(self.data.Len())
+		out.AppendAll(self.data)
 		Matrix{ rows: self.rows; cols: self.cols; data: out }
 	}
 
@@ -1170,13 +1168,208 @@ pub fun QrFull(a: Matrix) -> struct(Matrix, Matrix) ! String {
 	.Ok(.(q, rMat))
 }
 
-/// Computes the thin (reduced) Householder QR decomposition `(Q, R)` (`Q`: `m x n` with `Q^T * Q = I_n`, `R`: `n x n` upper-triangular) for `m >= n`.
-pub fun Qr(a: Matrix) -> struct(Matrix, Matrix) ! String {
-	let full = try QrFull(a)
+/// Compact in-place Householder QR factors (`m x n` packed storage).
+struct HouseholderQrFactors {
+	/// Packed matrix: upper triangle holds `R`; column `k` rows `k+1..m-1` hold the tail of reflector `k`.
+	r: Matrix
+	/// First entry `v[0]` of each normalized reflector; `0.0` means no reflector was applied for that column.
+	v0: List[F64]
+	/// Whether the diagonal entry of column `k` was negated to keep `R[k, k] >= 0`.
+	neg: List[Bool]
+}
+
+/// Factors `a` (`m x n`, `m >= n`) in place with Householder reflectors.
+/// When `applyRhs` is true, the same left transformations (including canonical diagonal sign flips)
+/// are applied to `rhs`, so its first `n` entries become `Q^T * b` for the thin Q.
+/// Reflectors are only packed into the lower triangle when `keepReflectors` is true.
+fun FactorHouseholderQr(a: Matrix, rhs: List[F64], applyRhs: Bool, keepReflectors: Bool) -> HouseholderQrFactors ! String {
+	if a.data.Len() != a.rows * a.cols {
+		return .Err("linalg: invalid matrix buffer length in Qr")
+	}
 	let m = a.rows
 	let n = a.cols
-	let qThin = full.0.Slice(0, m, 0, n)
-	let rThin = full.1.Slice(0, n, 0, n)
+	var r = a.Clone()
+	let rd = r.data
+	var v0: List[F64] = List[F64].WithCapacity(if keepReflectors { n } else { 0 })
+	var neg: List[Bool] = List[Bool].WithCapacity(if keepReflectors { n } else { 0 })
+	var x: List[F64] = List[F64].WithCapacity(m)
+
+	var k: I64 = 0
+	for k < n {
+		x.Clear()
+		let subLen = m - k
+		var i: I64 = 0
+		for i < subLen {
+			x.Push(rd[(k + i) * n + k])
+			i += 1
+		}
+
+		let normX = ScaledL2Norm(x)
+		if normX > 0.0 {
+			let sign = if x[0] >= 0.0 { 1.0 } else { -1.0 }
+			x[0] = x[0] + sign * normX
+			let normV = ScaledL2Norm(x)
+			if normV > 0.0 {
+				var vi: I64 = 0
+				for vi < subLen {
+					x[vi] = x[vi] / normV
+					vi += 1
+				}
+
+				// Left-apply H_k = I - 2 * v * v^T to R[k..m, k..n] in place.
+				var col = k
+				for col < n {
+					var dot = 0.0
+					var rowOff: I64 = 0
+					for rowOff < subLen {
+						dot += x[rowOff] * rd[(k + rowOff) * n + col]
+						rowOff += 1
+					}
+					let twoDot = 2.0 * dot
+					rowOff = 0
+					for rowOff < subLen {
+						let idx = (k + rowOff) * n + col
+						rd[idx] = rd[idx] - twoDot * x[rowOff]
+						rowOff += 1
+					}
+					col += 1
+				}
+
+				if applyRhs {
+					var dot = 0.0
+					var rowOff: I64 = 0
+					for rowOff < subLen {
+						dot += x[rowOff] * rhs[k + rowOff]
+						rowOff += 1
+					}
+					let twoDot = 2.0 * dot
+					rowOff = 0
+					for rowOff < subLen {
+						rhs[k + rowOff] = rhs[k + rowOff] - twoDot * x[rowOff]
+						rowOff += 1
+					}
+				}
+
+				if keepReflectors {
+					v0.Push(x[0])
+					// Exact zeros below the diagonal are replaced by the reflector tail.
+					var tail: I64 = 1
+					for tail < subLen {
+						rd[(k + tail) * n + k] = x[tail]
+						tail += 1
+					}
+				}
+			} else if keepReflectors {
+				v0.Push(0.0)
+			}
+		} else if keepReflectors {
+			v0.Push(0.0)
+		}
+
+		// Canonicalize the R diagonal to be non-negative.
+		let diagIdx = k * n + k
+		var flipped = false
+		if rd[diagIdx] < 0.0 {
+			flipped = true
+			var col = k
+			for col < n {
+				rd[k * n + col] = -rd[k * n + col]
+				col += 1
+			}
+			if applyRhs {
+				rhs[k] = -rhs[k]
+			}
+		}
+		if keepReflectors {
+			neg.Push(flipped)
+		}
+		k += 1
+	}
+
+	.Ok(HouseholderQrFactors{ r: r; v0: v0; neg: neg })
+}
+
+/// Computes the thin (reduced) Householder QR decomposition `(Q, R)` (`Q`: `m x n` with `Q^T * Q = I_n`, `R`: `n x n` upper-triangular) for `m >= n`.
+pub fun Qr(a: Matrix) -> struct(Matrix, Matrix) ! String {
+	if a.rows <= 0 || a.cols <= 0 {
+		return .Err("linalg: Qr requires a non-empty matrix")
+	}
+	if a.data.Len() != a.rows * a.cols {
+		return .Err("linalg: invalid matrix buffer length in Qr")
+	}
+	let m = a.rows
+	let n = a.cols
+	if m < n { return .Err("linalg: Qr requires rows >= cols (m >= n)") }
+
+	let factors = try FactorHouseholderQr(a, [], false, true)
+	let rd = factors.r.data
+
+	// Thin R: upper triangle of the packed factor (`n x n`).
+	var rData: List[F64] = List[F64].WithCapacity(n * n)
+	var i: I64 = 0
+	for i < n {
+		let rowBase = i * n
+		var j: I64 = 0
+		for j < n {
+			if j >= i {
+				rData.Push(rd[rowBase + j])
+			} else {
+				rData.Push(0.0)
+			}
+			j += 1
+		}
+		i += 1
+	}
+	let rThin = Matrix{ rows: n; cols: n; data: rData }
+
+	// Thin Q: first n columns of H_0 * S_0 * ... * H_{n-1} * S_{n-1} applied to I_m.
+	// Evaluate right-to-left on the m x n identity slice so no m x m dense Q is ever formed.
+	var qData: List[F64] = List[F64].WithCapacity(m * n)
+	i = 0
+	for i < m {
+		var j: I64 = 0
+		for j < n {
+			qData.Push(if i == j { 1.0 } else { 0.0 })
+			j += 1
+		}
+		i += 1
+	}
+
+	var k = n - 1
+	for k >= 0 {
+		if factors.neg[k] {
+			var j: I64 = 0
+			for j < n {
+				let idx = k * n + j
+				qData[idx] = -qData[idx]
+				j += 1
+			}
+		}
+		let vk0 = factors.v0[k]
+		if vk0 != 0.0 {
+			let subLen = m - k
+			var col: I64 = 0
+			for col < n {
+				var dot = vk0 * qData[k * n + col]
+				var t: I64 = 1
+				for t < subLen {
+					dot += rd[(k + t) * n + k] * qData[(k + t) * n + col]
+					t += 1
+				}
+				let twoDot = 2.0 * dot
+				qData[k * n + col] = qData[k * n + col] - twoDot * vk0
+				t = 1
+				for t < subLen {
+					let idx = (k + t) * n + col
+					qData[idx] = qData[idx] - twoDot * rd[(k + t) * n + k]
+					t += 1
+				}
+				col += 1
+			}
+		}
+		k -= 1
+	}
+	let qThin = Matrix{ rows: m; cols: n; data: qData }
 	.Ok(.(qThin, rThin))
 }
 
@@ -1194,31 +1387,34 @@ pub fun LstSq(a: Matrix, b: Vector) -> Vector ! String {
 	let scale = a.FrobeniusNorm()
 	if scale == 0.0 { return .Err("linalg: rank-deficient zero matrix in LstSq") }
 
-	let qr = try Qr(a)
-	let q = qr.0
-	let rMat = qr.1
+	let m = a.rows
 	let n = a.cols
+	var rhs: List[F64] = List[F64].WithCapacity(m)
+	rhs.AppendSlice(b.data[0..m])
+
+	// Apply the Householder reflectors and diagonal sign flips directly to b: first n entries become Q^T * b.
+	let factors = try FactorHouseholderQr(a, rhs, true, false)
+	let rd = factors.r.data
 	let tol = 1e-12 * scale
 
 	var i: I64 = 0
 	for i < n {
-		if math.Abs(rMat.Get(i, i)) <= tol {
+		if math.Abs(rd[i * n + i]) <= tol {
 			return .Err("linalg: rank-deficient matrix in LstSq")
 		}
 		i += 1
 	}
 
-	let qtb = try MatVec(q.Transpose(), b)
 	var x = Vector.Zeros(n)
 	var row = n - 1
 	for row >= 0 {
-		var sum = qtb.data[row]
+		var sum = rhs[row]
 		var col = row + 1
 		for col < n {
-			sum -= rMat.Get(row, col) * x.data[col]
+			sum -= rd[row * n + col] * x.data[col]
 			col += 1
 		}
-		x.Set(row, sum / rMat.Get(row, row))
+		x.Set(row, sum / rd[row * n + row])
 		row -= 1
 	}
 	.Ok(x)

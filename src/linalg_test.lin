@@ -498,6 +498,175 @@ fun TestHouseholderQrAndLeastSquares(t: ^testing.Test) {
 }
 
 @Test
+fun TestThinQrAndLeastSquaresEdgeCases(t: ^testing.Test) {
+	// Tall (overdetermined) 6x3: thin Q is 6x3, R is 3x3 upper triangular with non-negative diagonal.
+	let tall = match Matrix.FromRows([[2.0, -1.0, 0.5], [1.0, 3.0, -2.0], [3.0, 1.0, 4.0], [-2.0, 2.0, 1.0], [0.5, -4.0, 2.0], [1.5, 1.0, -3.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let tallQr = match Qr(tall) {
+		.Ok(pair) => pair
+		.Err(e) => {
+			t.Fail(e)
+			.(Matrix.Zeros(0, 0), Matrix.Zeros(0, 0))
+		}
+	}
+	let tq = tallQr.0
+	let tr = tallQr.1
+	t.Equal(tq.rows, 6)
+	t.Equal(tq.cols, 3)
+	t.Equal(tr.rows, 3)
+	t.Equal(tr.cols, 3)
+	let tqtq = match MatMul(tq.Transpose(), tq) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(tqtq.ApproxEq(Matrix.Eye(3), 1e-12), "thin Q^T * Q == I_3")
+	let tallProd = match MatMul(tq, tr) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(tallProd.ApproxEq(tall, 1e-11), "thin Q * R == A (6x3)")
+	var i: I64 = 0
+	for i < 3 {
+		t.Assert(tr.Get(i, i) >= 0.0, "thin R diagonal non-negative")
+		var j: I64 = 0
+		for j < i {
+			AssertClose(t, tr.Get(i, j), 0.0, 1e-15, "thin R zero below diagonal")
+			j += 1
+		}
+		i += 1
+	}
+
+	// Square 3x3 QR reconstructs and matches QrFull's thin slice.
+	let square = match Matrix.FromRows([[4.0, -2.0, 1.0], [1.0, 5.0, 3.0], [-3.0, 2.0, 6.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let sqQr = match Qr(square) {
+		.Ok(pair) => pair
+		.Err(e) => {
+			t.Fail(e)
+			.(Matrix.Zeros(0, 0), Matrix.Zeros(0, 0))
+		}
+	}
+	let sqFull = match QrFull(square) {
+		.Ok(pair) => pair
+		.Err(e) => {
+			t.Fail(e)
+			.(Matrix.Zeros(0, 0), Matrix.Zeros(0, 0))
+		}
+	}
+	t.Assert(sqQr.0.ApproxEq(sqFull.0, 1e-14), "square thin Q equals full Q")
+	t.Assert(sqQr.1.ApproxEq(sqFull.1, 1e-14), "square thin R equals full R")
+	let sqProd = match MatMul(sqQr.0, sqQr.1) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(sqProd.ApproxEq(square, 1e-11), "square thin Q * R == A")
+	// Exact x = [1, 1, 1]: rows are 4-2+1=3, 1+5+3=9, -3+2+6=5.
+	let sqSolve = match LstSq(square, Vector.New([3.0, 9.0, 5.0])) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e)
+			Vector.Zeros(0)
+		}
+	}
+	t.Assert(sqSolve.ApproxEq(Vector.New([1.0, 1.0, 1.0]), 1e-12), "square LstSq exact solve")
+
+	// Small 2x1 and 1x1 cases.
+	let col2 = match Matrix.FromRows([[3.0], [4.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let q2 = match Qr(col2) {
+		.Ok(pair) => pair
+		.Err(e) => {
+			t.Fail(e)
+			.(Matrix.Zeros(0, 0), Matrix.Zeros(0, 0))
+		}
+	}
+	t.Equal(q2.0.rows, 2)
+	t.Equal(q2.0.cols, 1)
+	t.Equal(q2.1.rows, 1)
+	AssertClose(t, q2.1.Get(0, 0), 5.0, 1e-13, "2x1 thin R norm")
+	let q2prod = match MatMul(q2.0, q2.1) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(q2prod.ApproxEq(col2, 1e-13), "2x1 thin Q * R == A")
+	let z1 = match Qr(Matrix.FromRows([[0.0]]).Ok() ?? Matrix.Zeros(0, 0)) {
+		.Ok(pair) => pair
+		.Err(e) => {
+			t.Fail(e)
+			.(Matrix.Zeros(0, 0), Matrix.Zeros(0, 0))
+		}
+	}
+	AssertClose(t, z1.0.Get(0, 0), 1.0, 1e-15, "1x1 zero Q == 1")
+	AssertClose(t, z1.1.Get(0, 0), 0.0, 1e-15, "1x1 zero R == 0")
+
+	// Zero matrix (3x2): Qr yields orthonormal thin Q and zero R; LstSq rejects zero rank.
+	let zeros = Matrix.Zeros(3, 2)
+	let zQr = match Qr(zeros) {
+		.Ok(pair) => pair
+		.Err(e) => {
+			t.Fail(e)
+			.(Matrix.Zeros(0, 0), Matrix.Zeros(0, 0))
+		}
+	}
+	t.Assert(zQr.0.ApproxEq(Matrix{ rows: 3; cols: 2; data: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] }, 1e-15), "zero matrix Q is identity slice")
+	t.Assert(zQr.1.ApproxEq(Matrix.Zeros(2, 2), 1e-15), "zero matrix R is zero")
+	if let .Ok(_) = LstSq(zeros, Vector.New([1.0, 2.0, 3.0])) {
+		t.Fail("expected LstSq to reject zero matrix")
+	}
+
+	// Rank-deficient tall matrix: Qr still reconstructs orthogonally; LstSq rejects.
+	let rankDef = match Matrix.FromRows([[1.0, 2.0], [2.0, 4.0], [3.0, 6.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let rdQr = match Qr(rankDef) {
+		.Ok(pair) => pair
+		.Err(e) => {
+			t.Fail(e)
+			.(Matrix.Zeros(0, 0), Matrix.Zeros(0, 0))
+		}
+	}
+	let rdQtQ = match MatMul(rdQr.0.Transpose(), rdQr.0) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(rdQtQ.ApproxEq(Matrix.Eye(2), 1e-12), "rank-deficient Qr Q^T * Q == I_2")
+	let rdProd = match MatMul(rdQr.0, rdQr.1) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(rdProd.ApproxEq(rankDef, 1e-11), "rank-deficient Qr Q * R == A")
+	AssertClose(t, rdQr.1.Get(1, 1), 0.0, 1e-12, "rank-deficient R(1,1) == 0")
+	if let .Ok(_) = LstSq(rankDef, Vector.New([1.0, 2.0, 3.0])) {
+		t.Fail("expected LstSq to reject rank-deficient matrix")
+	}
+
+	// Underdetermined matrices must still be rejected by Qr/QrFull/LstSq.
+	let wide = match Matrix.FromRows([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]) {
+		.Ok(mat) => mat
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	if let .Ok(_) = Qr(wide) {
+		t.Fail("expected Qr to reject underdetermined matrix")
+	}
+	if let .Ok(_) = QrFull(wide) {
+		t.Fail("expected QrFull to reject underdetermined matrix")
+	}
+	if let .Ok(_) = LstSq(wide, Vector.New([1.0, 2.0])) {
+		t.Fail("expected LstSq to reject underdetermined matrix")
+	}
+	if let .Ok(_) = Qr(Matrix.FromRows([[1.0, 2.0]]).Ok() ?? Matrix.Zeros(0, 0)) {
+		t.Fail("expected Qr to reject 1x2 matrix")
+	}
+}
+
+@Test
 fun TestJacobiEigenSymmetric(t: ^testing.Test) {
 	let sym = match Matrix.FromRows([[4.0, -2.0, 1.0, 0.5], [-2.0, 5.0, -1.5, 1.0], [1.0, -1.5, 3.0, -0.5], [0.5, 1.0, -0.5, 2.0]]) {
 		.Ok(mat) => mat

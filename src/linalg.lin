@@ -1247,7 +1247,8 @@ pub fun EigenSymmetric(a: Matrix, maxIter: I64, tol: F64) -> struct(Vector, Matr
 		r += 1
 	}
 
-	let effTol = if tol > 0.0 { tol } else { 1e-12 * math.Max(1.0, scale) }
+	let effTol = if tol > 0.0 { tol } else { 1e-12 * scale }
+	if scale == 0.0 { return .Ok(.(Vector.Zeros(n), Matrix.Eye(n))) }
 	var d = Matrix.Zeros(n, n)
 	r = 0
 	for r < n {

@@ -1602,3 +1602,128 @@ fun TestMatMulBlockedRectangularAndEdgeCases(t: ^testing.Test) {
 	AssertClose(t, outer.Get(39, 39), 40.0, 1e-12, "MatMul 40x1 * 1x40 outer")
 	AssertClose(t, outer.Get(0, 0), 1.0, 1e-12, "MatMul outer (0,0)")
 }
+
+@Test
+fun TestKernelBoundaryEdges(t: ^testing.Test) {
+	let empty = Vector.New([])
+	t.Equal(empty.Len(), 0)
+	AssertClose(t, empty.Sum(), 0.0, 1e-15, "empty Sum")
+	AssertClose(t, empty.NormL1(), 0.0, 1e-15, "empty NormL1")
+	AssertClose(t, empty.NormL2(), 0.0, 1e-15, "empty NormL2")
+	AssertClose(t, empty.NormInf(), 0.0, 1e-15, "empty NormInf")
+	AssertClose(t, empty.Variance(), 0.0, 1e-15, "empty Variance")
+	t.Equal(empty.ArgMax(), -1)
+	t.Equal(empty.Scale(2.0).Len(), 0)
+	t.Equal(empty.ReLU().Len(), 0)
+	t.Equal(Softmax(empty).Len(), 0)
+
+	let dot0 = match empty.Dot(Vector.New([])) {
+		.Ok(v) => v
+		.Err(_) => 1.0
+	}
+	AssertClose(t, dot0, 0.0, 1e-15, "empty Dot")
+	let add0 = match empty.Add(Vector.New([])) {
+		.Ok(v) => v.Len()
+		.Err(_) => -1
+	}
+	t.Equal(add0, 0)
+	let sub0 = match empty.Sub(Vector.New([])) {
+		.Ok(v) => v.Len()
+		.Err(_) => -1
+	}
+	t.Equal(sub0, 0)
+	let had0 = match empty.Hadamard(Vector.New([])) {
+		.Ok(v) => v.Len()
+		.Err(_) => -1
+	}
+	t.Equal(had0, 0)
+
+	if let .Err(_) = empty.Normalize() {
+		t.Equal(0, 0)
+	} else {
+		t.Fail("empty Normalize must fail")
+	}
+
+	// Matrix kernel round-trip on non-square and 1x1 shapes
+	let a = match Matrix.FromRows([[1.0, 2.0, 3.0], [4.0, -5.0, 6.0]]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	let tr = a.Transpose()
+	t.Equal(tr.rows, 3)
+	t.Equal(tr.cols, 2)
+	t.Assert(tr.Transpose().ApproxEq(a, 1e-15), "Transpose kernel round-trip")
+	let row1 = a.Row(1)
+	let col2 = a.Col(2)
+	AssertClose(t, row1.Sum(), 5.0, 1e-15, "Row kernel")
+	AssertClose(t, col2.Sum(), 9.0, 1e-15, "Col kernel")
+	let sl = a.Slice(0, 2, 1, 3)
+	let slExp = match Matrix.FromRows([[2.0, 3.0], [-5.0, 6.0]]) {
+		.Ok(m) => m
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(sl.ApproxEq(slExp, 1e-15), "Slice kernel")
+	let sq = match a.Hadamard(a) {
+		.Ok(m) => m
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let sqExp = match Matrix.FromRows([[1.0, 4.0, 9.0], [16.0, 25.0, 36.0]]) {
+		.Ok(m) => m
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(sq.ApproxEq(sqExp, 1e-14), "Hadamard kernel")
+	let dbl = match a.Add(a) {
+		.Ok(m) => m
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let back = match dbl.Sub(a) {
+		.Ok(m) => m
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(back.ApproxEq(a, 1e-14), "Add/Sub kernel")
+
+	let one = match Matrix.FromRows([[7.0]]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail(e)
+			Matrix.Zeros(0, 0)
+		}
+	}
+	let mv = match MatVec(one, Vector.New([3.0])) {
+		.Ok(v) => v
+		.Err(_) => Vector.Zeros(0)
+	}
+	AssertClose(t, mv.Get(0), 21.0, 1e-15, "1x1 MatVec kernel")
+	let inv = match Inverse(one) {
+		.Ok(m) => m
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	AssertClose(t, inv.Get(0, 0), 1.0 / 7.0, 1e-15, "1x1 Inverse kernel")
+
+	// Multi-RHS solve preserves each column and rejects malformed RHS length
+	let sys = match Matrix.FromRows([[4.0, 1.0], [2.0, 3.0]]) {
+		.Ok(m) => m
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let rhs = match Matrix.FromRows([[1.0, 5.0], [2.0, 6.0]]) {
+		.Ok(m) => m
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let sol = match SolveMatrix(sys, rhs) {
+		.Ok(m) => m
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	let residual = match MatMul(sys, sol) {
+		.Ok(m) => m
+		.Err(_) => Matrix.Zeros(0, 0)
+	}
+	t.Assert(residual.ApproxEq(rhs, 1e-13), "SolveMatrix multi-RHS residual")
+	if let .Err(_) = SolveMatrix(sys, Matrix.FromRows([[1.0], [2.0], [3.0]]).Ok() ?? Matrix.Zeros(0, 0)) {
+		t.Equal(0, 0)
+	} else {
+		t.Fail("SolveMatrix must reject mismatched rhs rows")
+	}
+}

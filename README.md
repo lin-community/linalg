@@ -15,11 +15,15 @@ Pure-Lin dense `Vector`, `Matrix`, and N-dimensional `Tensor` linear algebra lib
   - **Symmetric Eigensolver**: `EigenSymmetric` via cyclic Jacobi rotations returning sorted ascending eigenvalues and orthonormal eigenvectors (`A * V = V * Diag(lambda)`).
 - **N-Dimensional `Tensor` & AI/ML Helpers**: `Zeros`, `Ones`, `FromData`, `Ndim`, `Numel`, `Reshape` (including `-1` dimension inference), `Get`, `Set`, NumPy-style broadcasting (`BroadcastAdd`, `BroadcastMul`), axis reductions (`SumAxis`, `MeanAxis`), `Softmax`, and `ReLU`.
 
+## Performance
+
+Hot numeric inner kernels (`Dot`, `MatMul`, `MatVec`, `Transpose`, `Lu`, `Solve`, `SolveMatrix`, `Cholesky`, `QrFull`, `Qr`, `LstSq`, `EigenSymmetric`, norms, elementwise ops, and `Softmax`) are annotated `@NoGC` and run as zero-allocation pointer loops inside `fixed` scopes. Output buffers are pre-sized with `List.WithCapacity` plus `SetLen`, matrix products stay cache-blocked with 32x32 tiles, and QR/least squares share compact in-place Householder factors. Requires Lin >= 0.20.0.
+
 ## Installation
 
 ```toml
 [dependencies]
-"lin-community/linalg" = "0.1.0"
+"lin-community/linalg" = "0.1.3"
 ```
 
 ```bash

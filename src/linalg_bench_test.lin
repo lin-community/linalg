@@ -1,0 +1,161 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun MakeVec(n: I64, seed: I64) -> Vector {
+	var data: List[F64] = List[F64].WithCapacity(n)
+	var i: I64 = 0
+	for i < n {
+		data.Push(((i * 31 + seed * 17) % 97) as F64 * 0.125 - 3.0)
+		i += 1
+	}
+	Vector{ data: data }
+}
+
+fun MakeMat(r: I64, c: I64, seed: I64) -> Matrix {
+	var data: List[F64] = List[F64].WithCapacity(r * c)
+	var i: I64 = 0
+	for i < r * c {
+		data.Push(((i * 29 + seed * 13) % 89) as F64 * 0.0625 - 2.0)
+		i += 1
+	}
+	Matrix{ rows: r; cols: c; data: data }
+}
+
+fun MakeSpd(n: I64) -> Matrix {
+	var m = Matrix.Zeros(n, n)
+	var r: I64 = 0
+	for r < n {
+		var c: I64 = 0
+		for c < n {
+			if r == c {
+				m.Set(r, c, n as F64 * 2.0 + 1.0)
+			} else {
+				let d = (r - c) as F64
+				m.Set(r, c, 0.125 / (1.0 + d * d))
+			}
+			c += 1
+		}
+		r += 1
+	}
+	m
+}
+
+@Bench
+fun BenchVectorDot16k(b: ^testing.Bench) {
+	let x = MakeVec(16384, 1)
+	let y = MakeVec(16384, 2)
+	b.SetBytes(16384 * 16)
+	b.Iter(() => {
+		match x.Dot(y) {
+			.Ok(v) => b.Keep(v)
+			.Err(_) => {}
+		}
+	})
+}
+
+@Bench
+fun BenchVectorNormL2_16k(b: ^testing.Bench) {
+	let x = MakeVec(16384, 3)
+	b.SetBytes(16384 * 8)
+	b.Iter(() => { b.Keep(x.NormL2()) })
+}
+
+@Bench
+fun BenchMatVec128(b: ^testing.Bench) {
+	let a = MakeMat(128, 128, 4)
+	let x = MakeVec(128, 5)
+	b.SetBytes(128 * 128 * 16)
+	b.Iter(() => {
+		match MatVec(a, x) {
+			.Ok(v) => b.Keep(v.Len())
+			.Err(_) => {}
+		}
+	})
+}
+
+@Bench
+fun BenchMatMul48(b: ^testing.Bench) {
+	let a = MakeMat(48, 48, 6)
+	let c = MakeMat(48, 48, 7)
+	b.SetBytes(48 * 48 * 48 * 16)
+	b.Iter(() => {
+		match MatMul(a, c) {
+			.Ok(m) => b.Keep(m.Get(0, 0))
+			.Err(_) => {}
+		}
+	})
+}
+
+@Bench
+fun BenchTranspose128(b: ^testing.Bench) {
+	let a = MakeMat(128, 128, 8)
+	b.SetBytes(128 * 128 * 8)
+	b.Iter(() => {
+		let t = a.Transpose()
+		b.Keep(t.Get(0, 0))
+	})
+}
+
+@Bench
+fun BenchSolve32(b: ^testing.Bench) {
+	let a = MakeSpd(32)
+	let x = MakeVec(32, 9)
+	let rhs = match MatVec(a, x) {
+		.Ok(v) => v
+		.Err(_) => Vector.Zeros(32)
+	}
+	b.SetBytes(32 * 32 * 16)
+	b.Iter(() => {
+		match Solve(a, rhs) {
+			.Ok(v) => b.Keep(v.Get(0))
+			.Err(_) => {}
+		}
+	})
+}
+
+@Bench
+fun BenchCholesky32(b: ^testing.Bench) {
+	let a = MakeSpd(32)
+	b.SetBytes(32 * 32 * 8)
+	b.Iter(() => {
+		match Cholesky(a) {
+			.Ok(l) => b.Keep(l.Get(0, 0))
+			.Err(_) => {}
+		}
+	})
+}
+
+@Bench
+fun BenchQr64x32(b: ^testing.Bench) {
+	let a = MakeMat(64, 32, 10)
+	b.SetBytes(64 * 32 * 8)
+	b.Iter(() => {
+		match Qr(a) {
+			.Ok(qr) => b.Keep(qr.1.Get(0, 0))
+			.Err(_) => {}
+		}
+	})
+}
+
+@Bench
+fun BenchEigenSymmetric16(b: ^testing.Bench) {
+	let a = MakeSpd(16)
+	b.SetBytes(16 * 16 * 8)
+	b.Iter(() => {
+		match EigenSymmetric(a, 100, 1e-10) {
+			.Ok(ev) => b.Keep(ev.0.Get(0))
+			.Err(_) => {}
+		}
+	})
+}
+
+@Bench
+fun BenchSoftmax4k(b: ^testing.Bench) {
+	let x = MakeVec(4096, 11)
+	b.SetBytes(4096 * 8)
+	b.Iter(() => {
+		let s = Softmax(x)
+		b.Keep(s.Len())
+	})
+}

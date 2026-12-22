@@ -23,7 +23,7 @@ Hot numeric inner kernels (`Dot`, `MatMul`, `MatVec`, `Transpose`, `Lu`, `Solve`
 
 ```toml
 [dependencies]
-"lin-community/linalg" = "0.1.3"
+"lin-community/linalg" = "0.1.4"
 ```
 
 ```bash

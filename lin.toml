@@ -1,6 +1,6 @@
 [package]
 name = "linalg"
-version = "0.1.3"
+version = "0.1.4"
 lin = ">=0.20.0"
 entry = "src"
 description = "Pure-Lin dense Vector, Matrix, and N-dimensional Tensor linear algebra library (LU, QR, Cholesky, linear solvers, and eigensolvers)."

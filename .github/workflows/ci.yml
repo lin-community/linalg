@@ -6,31 +6,40 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+env:
+  LIN_VERSION: "0.20.2"
+
 jobs:
   test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Lin 0.20.0 (Unix)
+      - name: Install Lin (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          LIN_NO_MODIFY_PATH=1 LIN_VERSION=0.20.0 curl -fsSL https://linlang-dev.github.io/lin/install.sh | sh
+          LIN_NO_MODIFY_PATH=1 LIN_VERSION="$LIN_VERSION" curl -fsSL https://linlang-dev.github.io/lin/install.sh | sh
           echo "$HOME/.lin/bin" >> "$GITHUB_PATH"
+          echo "LIN_HOME=$HOME/.lin" >> "$GITHUB_ENV"
 
-      - name: Install Lin 0.20.0 (Windows)
+      - name: Install Lin (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $env:LIN_NO_MODIFY_PATH = "1"
-          $env:LIN_VERSION = "0.20.0"
+          $env:LIN_VERSION = "0.20.2"
           irm https://linlang-dev.github.io/lin/install.ps1 | iex
           "$HOME\.lin\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "LIN_HOME=$HOME\.lin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Verify toolchain
         run: lin --version
@@ -43,3 +52,7 @@ jobs:
 
       - name: Run tests
         run: lin test --no-cache .
+
+      - name: Race tests
+        if: runner.os == 'Linux'
+        run: lin test --no-cache --race .

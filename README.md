@@ -17,13 +17,13 @@ Pure-Lin dense `Vector`, `Matrix`, and N-dimensional `Tensor` linear algebra lib
 
 ## Performance
 
-Hot numeric inner kernels (`Dot`, `MatMul`, `MatVec`, `Transpose`, `Lu`, `Solve`, `SolveMatrix`, `Cholesky`, `QrFull`, `Qr`, `LstSq`, `EigenSymmetric`, norms, elementwise ops, and `Softmax`) are annotated `@NoGC` and run as zero-allocation pointer loops inside `fixed` scopes. Output buffers are pre-sized with `List.WithCapacity` plus `SetLen`, matrix products stay cache-blocked with 32x32 tiles, and QR/least squares share compact in-place Householder factors. Requires Lin >= 0.20.0.
+Hot numeric inner kernels (`Dot`, `Axpy`, `MatMul`, `MatVec`, `Add`, `Sub`, `Hadamard`, `Scale`, `ReLU`, and scaled `L2` norms) are annotated `@NoGC`, contain zero `unsafe` blocks, and dispatch dynamically via `core.cpu.Has(...)` to `core.simd.F64x4` (AVX2/FMA3 on x86_64), `core.simd.F64x2` (SSE4.2 on x86_64, ASIMD/NEON on AArch64), or portable scalar fallbacks. Matrix products use 32x32 cache-blocked tiles with register-accumulated SIMD loops, and QR/least squares share compact in-place Householder factors. Requires Lin >= 0.21.0.
 
 ## Installation
 
 ```toml
 [dependencies]
-"lin-community/linalg" = "0.1.4"
+"lin-community/linalg" = "0.2.0"
 ```
 
 ```bash

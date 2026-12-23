@@ -1727,3 +1727,509 @@ fun TestKernelBoundaryEdges(t: ^testing.Test) {
 		t.Fail("SolveMatrix must reject mismatched rhs rows")
 	}
 }
+
+// ============================================================================
+// Differential Tests: SIMD (F64x4 / F64x2) & Dispatched vs Naive Scalar
+// ============================================================================
+
+fun MakeDetList(n: I64, seed: I64, pattern: I64) -> List[F64] {
+	var out = List[F64].WithCapacity(n)
+	var i: I64 = 0
+	for i < n {
+		let h = ((i * 73 + seed * 41 + i * i * 3) % 199) as F64 - 99.0
+		let val = if pattern == 0 {
+			h * 0.03125
+		} else if pattern == 1 {
+			(h + 0.37) * 0.125
+		} else {
+			if i % 7 == 0 {
+				0.0
+			} else {
+				h * 1.25
+			}
+		}
+		out.Push(val)
+		i += 1
+	}
+	out
+}
+
+fun NaiveDot(a: List[F64], b: List[F64], n: I64) -> F64 {
+	var sum = 0.0
+	var i: I64 = 0
+	for i < n {
+		sum += a[i] * b[i]
+		i += 1
+	}
+	sum
+}
+
+fun NaiveDotAbs(a: List[F64], b: List[F64], n: I64) -> F64 {
+	var sum = 0.0
+	var i: I64 = 0
+	for i < n {
+		sum += math.Abs(a[i] * b[i])
+		i += 1
+	}
+	sum
+}
+
+fun NaiveMatVec(ad: List[F64], xd: List[F64], m: I64, n: I64) -> List[F64] {
+	var out = List[F64].WithCapacity(m)
+	var i: I64 = 0
+	for i < m {
+		var sum = 0.0
+		var j: I64 = 0
+		for j < n {
+			sum += ad[i * n + j] * xd[j]
+			j += 1
+		}
+		out.Push(sum)
+		i += 1
+	}
+	out
+}
+
+fun NaiveMatMul(ad: List[F64], bd: List[F64], m: I64, kDim: I64, n: I64) -> List[F64] {
+	var out = NewF64List(m * n)
+	var i: I64 = 0
+	for i < m {
+		var j: I64 = 0
+		for j < n {
+			var sum = 0.0
+			var p: I64 = 0
+			for p < kDim {
+				sum += ad[i * kDim + p] * bd[p * n + j]
+				p += 1
+			}
+			out.Set(i * n + j, sum)
+			j += 1
+		}
+		i += 1
+	}
+	out
+}
+
+fun ListMaxAbsDiff(a: List[F64], b: List[F64], n: I64) -> F64 {
+	var maxDiff = 0.0
+	var i: I64 = 0
+	for i < n {
+		let d = math.Abs(a[i] - b[i])
+		if d > maxDiff {
+			maxDiff = d
+		}
+		i += 1
+	}
+	maxDiff
+}
+
+fun ListMaxAbs(a: List[F64], n: I64) -> F64 {
+	var maxA = 0.0
+	var i: I64 = 0
+	for i < n {
+		let v = math.Abs(a[i])
+		if v > maxA {
+			maxA = v
+		}
+		i += 1
+	}
+	maxA
+}
+
+@Test
+fun TestDifferentialSimdDot(t: ^testing.Test) {
+	// 23 lengths x 3 patterns = 69 differential cases (each verifies F64x4, F64x2, and dispatched).
+	let lengths: List[I64] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 257]
+	var cases: I64 = 0
+	for pat in [0, 1, 2] {
+		for n in lengths {
+			let a = MakeDetList(n, 11 + pat, pat)
+			let b = MakeDetList(n, 29 + pat * 3, (pat + 1) % 3)
+			let ref = NaiveDot(a, b, n)
+			let tol = 1e-12 * (1.0 + NaiveDotAbs(a, b, n))
+			let got128 = DotSliceSimd128(a, 0, b, 0, n)
+			let got256 = DotSliceSimd256(a, 0, b, 0, n)
+			let gotDisp = DotKernel(a, b, n)
+			let gotScalar = DotSliceScalar(a, 0, b, 0, n)
+			t.Assert(math.Abs(got128 - ref) <= tol, "Dot Simd128 mismatch")
+			t.Assert(math.Abs(got256 - ref) <= tol, "Dot Simd256 mismatch")
+			t.Assert(math.Abs(gotDisp - ref) <= tol, "Dot dispatched mismatch")
+			t.Assert(math.Abs(gotScalar - ref) <= tol, "Dot scalar mismatch")
+			cases += 1
+		}
+	}
+	t.Equal(cases, 69)
+
+	// Non-zero slice offsets test
+	let bigA = MakeDetList(80, 7, 1)
+	let bigB = MakeDetList(80, 13, 0)
+	var offRef = 0.0
+	var k: I64 = 0
+	for k < 37 {
+		offRef += bigA[11 + k] * bigB[19 + k]
+		k += 1
+	}
+	let offTol = 1e-12 * (1.0 + math.Abs(offRef) + 100.0)
+	t.Assert(math.Abs(DotSliceSimd128(bigA, 11, bigB, 19, 37) - offRef) <= offTol, "Dot offset Simd128")
+	t.Assert(math.Abs(DotSliceSimd256(bigA, 11, bigB, 19, 37) - offRef) <= offTol, "Dot offset Simd256")
+}
+
+@Test
+fun TestDifferentialSimdAxpy(t: ^testing.Test) {
+	// 17 lengths x 5 alphas = 85 differential cases (each verifies F64x4, F64x2, and dispatched).
+	let lengths: List[I64] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64, 65]
+	let alphas: List[F64] = [0.0, 1.0, -1.0, 2.5, -0.375]
+	var cases: I64 = 0
+	for alpha in alphas {
+		for n in lengths {
+			let baseY = MakeDetList(n, 3, 1)
+			let x = MakeDetList(n, 5, 0)
+			var ref = List[F64].WithCapacity(n)
+			var y128 = List[F64].WithCapacity(n)
+			var y256 = List[F64].WithCapacity(n)
+			var yDisp = List[F64].WithCapacity(n)
+			var i: I64 = 0
+			for i < n {
+				let yv = baseY[i]
+				ref.Push(yv + alpha * x[i])
+				y128.Push(yv)
+				y256.Push(yv)
+				yDisp.Push(yv)
+				i += 1
+			}
+			AxpySliceSimd128(var y128, 0, x, 0, n, alpha)
+			AxpySliceSimd256(var y256, 0, x, 0, n, alpha)
+			AxpySliceKernel(var yDisp, 0, x, 0, n, alpha)
+			let tol = 1e-13 * (1.0 + ListMaxAbs(ref, n))
+			t.Assert(ListMaxAbsDiff(y128, ref, n) <= tol, "Axpy Simd128 mismatch")
+			t.Assert(ListMaxAbsDiff(y256, ref, n) <= tol, "Axpy Simd256 mismatch")
+			t.Assert(ListMaxAbsDiff(yDisp, ref, n) <= tol, "Axpy dispatched mismatch")
+			cases += 1
+		}
+	}
+	t.Equal(cases, 85)
+
+	// Offset + non-trivial tail check verifying surrounding elements remain untouched
+	let base = MakeDetList(64, 21, 1)
+	let xOff = MakeDetList(64, 34, 0)
+	var yTest = List[F64].WithCapacity(64)
+	var yRef = List[F64].WithCapacity(64)
+	var idx: I64 = 0
+	for idx < 64 {
+		yTest.Push(base[idx])
+		yRef.Push(base[idx])
+		idx += 1
+	}
+	idx = 0
+	for idx < 19 {
+		yRef.Set(7 + idx, yRef[7 + idx] + -1.75 * xOff[13 + idx])
+		idx += 1
+	}
+	AxpySliceSimd256(var yTest, 7, xOff, 13, 19, -1.75)
+	t.Assert(ListMaxAbsDiff(yTest, yRef, 64) <= 1e-13, "Axpy offset Simd256 bounds preservation")
+}
+
+@Test
+fun TestDifferentialSimdElementwiseAndNorm(t: ^testing.Test) {
+	// 17 lengths x 5 ops = 85 elementwise cases + 18 norm cases = 103 differential cases.
+	let lengths: List[I64] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64, 65]
+	var cases: I64 = 0
+	for n in lengths {
+		let a = MakeDetList(n, 43, 1)
+		let b = MakeDetList(n, 59, 0)
+
+		// Add
+		var refAdd = NewF64List(n)
+		var out128 = NewF64List(n)
+		var out256 = NewF64List(n)
+		var outDisp = NewF64List(n)
+		var i: I64 = 0
+		for i < n {
+			refAdd.Set(i, a[i] + b[i])
+			i += 1
+		}
+		VectorAddSimd128(var out128, a, b, n)
+		VectorAddSimd256(var out256, a, b, n)
+		VectorAddKernel(var outDisp, a, b, n)
+		t.Assert(ListMaxAbsDiff(out128, refAdd, n) <= 1e-14, "Add Simd128")
+		t.Assert(ListMaxAbsDiff(out256, refAdd, n) <= 1e-14, "Add Simd256")
+		t.Assert(ListMaxAbsDiff(outDisp, refAdd, n) <= 1e-14, "Add dispatched")
+		cases += 1
+
+		// Sub
+		var refSub = NewF64List(n)
+		i = 0
+		for i < n {
+			refSub.Set(i, a[i] - b[i])
+			i += 1
+		}
+		VectorSubSimd128(var out128, a, b, n)
+		VectorSubSimd256(var out256, a, b, n)
+		VectorSubKernel(var outDisp, a, b, n)
+		t.Assert(ListMaxAbsDiff(out128, refSub, n) <= 1e-14, "Sub Simd128")
+		t.Assert(ListMaxAbsDiff(out256, refSub, n) <= 1e-14, "Sub Simd256")
+		t.Assert(ListMaxAbsDiff(outDisp, refSub, n) <= 1e-14, "Sub dispatched")
+		cases += 1
+
+		// Hadamard (Mul)
+		var refMul = NewF64List(n)
+		i = 0
+		for i < n {
+			refMul.Set(i, a[i] * b[i])
+			i += 1
+		}
+		VectorMulSimd128(var out128, a, b, n)
+		VectorMulSimd256(var out256, a, b, n)
+		VectorMulKernel(var outDisp, a, b, n)
+		t.Assert(ListMaxAbsDiff(out128, refMul, n) <= 1e-14, "Mul Simd128")
+		t.Assert(ListMaxAbsDiff(out256, refMul, n) <= 1e-14, "Mul Simd256")
+		t.Assert(ListMaxAbsDiff(outDisp, refMul, n) <= 1e-14, "Mul dispatched")
+		cases += 1
+
+		// Scale
+		let factor = -3.25
+		var refScale = NewF64List(n)
+		i = 0
+		for i < n {
+			refScale.Set(i, a[i] * factor)
+			i += 1
+		}
+		VectorScaleSimd128(var out128, a, n, factor)
+		VectorScaleSimd256(var out256, a, n, factor)
+		VectorScaleKernel(var outDisp, a, n, factor)
+		t.Assert(ListMaxAbsDiff(out128, refScale, n) <= 1e-14, "Scale Simd128")
+		t.Assert(ListMaxAbsDiff(out256, refScale, n) <= 1e-14, "Scale Simd256")
+		t.Assert(ListMaxAbsDiff(outDisp, refScale, n) <= 1e-14, "Scale dispatched")
+		cases += 1
+
+		// ReLU
+		var refRelu = NewF64List(n)
+		i = 0
+		for i < n {
+			refRelu.Set(i, if a[i] > 0.0 { a[i] } else { 0.0 })
+			i += 1
+		}
+		VectorReluSimd128(var out128, a, n)
+		VectorReluSimd256(var out256, a, n)
+		VectorReluKernel(var outDisp, a, n)
+		t.Assert(ListMaxAbsDiff(out128, refRelu, n) <= 1e-15, "ReLU Simd128")
+		t.Assert(ListMaxAbsDiff(out256, refRelu, n) <= 1e-15, "ReLU Simd256")
+		t.Assert(ListMaxAbsDiff(outDisp, refRelu, n) <= 1e-15, "ReLU dispatched")
+		cases += 1
+	}
+	t.Equal(cases, 85)
+
+	// NormL2 (SumSqScaled) differential checks: 18 lengths
+	let normLengths: List[I64] = [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64, 65, 127]
+	var normCases: I64 = 0
+	for n in normLengths {
+		let v = MakeDetList(n, 71, 2)
+		var maxAbs = 0.0
+		var i: I64 = 0
+		for i < n {
+			let av = math.Abs(v[i])
+			if av > maxAbs {
+				maxAbs = av
+			}
+			i += 1
+		}
+		if maxAbs > 0.0 {
+			let invMax = 1.0 / maxAbs
+			let refSq = SumSqScaledScalar(v, n, invMax)
+			let sq128 = SumSqScaledSimd128(v, n, invMax)
+			let sq256 = SumSqScaledSimd256(v, n, invMax)
+			let tol = 1e-12 * (1.0 + refSq)
+			t.Assert(math.Abs(sq128 - refSq) <= tol, "SumSqScaled Simd128")
+			t.Assert(math.Abs(sq256 - refSq) <= tol, "SumSqScaled Simd256")
+		} else {
+			t.Assert(ScaledL2Norm(v) == 0.0, "ScaledL2Norm zero vector")
+		}
+		normCases += 1
+	}
+	t.Equal(normCases, 18)
+
+	// VectorScaleInPlaceKernel differential check on edge lengths
+	for n in [1, 2, 3, 4, 5, 9, 17] {
+		let src = MakeDetList(n, 97, 1)
+		var got = List[F64].WithCapacity(n)
+		var i: I64 = 0
+		for i < n {
+			got.Push(src[i])
+			i += 1
+		}
+		VectorScaleInPlaceKernel(var got, n, 0.25)
+		i = 0
+		for i < n {
+			AssertClose(t, got[i], src[i] * 0.25, 1e-15, "VectorScaleInPlaceKernel")
+			i += 1
+		}
+	}
+}
+
+@Test
+fun TestDifferentialSimdMatVecAndMatMul(t: ^testing.Test) {
+	// 16 MatVec shapes comparing F64x4, F64x2, and dispatched vs naive scalar.
+	let mvRows: List[I64] = [1, 1, 1, 1, 1, 2, 2, 3, 4, 5, 7, 8, 9, 13, 17, 33]
+	let mvCols: List[I64] = [1, 2, 3, 4, 5, 1, 7, 8, 9, 16, 17, 31, 32, 33, 64, 65]
+	var mvCases: I64 = 0
+	var idx: I64 = 0
+	for idx < mvRows.Len() {
+		let m = mvRows[idx]
+		let n = mvCols[idx]
+		let ad = MakeDetList(m * n, 101 + idx, idx % 3)
+		let xd = MakeDetList(n, 203 + idx, (idx + 1) % 3)
+		let ref = NaiveMatVec(ad, xd, m, n)
+		var out128 = NewF64List(m)
+		var out256 = NewF64List(m)
+		var outDisp = NewF64List(m)
+		MatVecSimd128(ad, xd, var out128, m, n)
+		MatVecSimd256(ad, xd, var out256, m, n)
+		MatVecKernel(ad, xd, var outDisp, m, n)
+		let tol = 1e-11 * (1.0 + ListMaxAbs(ref, m))
+		t.Assert(ListMaxAbsDiff(out128, ref, m) <= tol, "MatVec Simd128 mismatch")
+		t.Assert(ListMaxAbsDiff(out256, ref, m) <= tol, "MatVec Simd256 mismatch")
+		t.Assert(ListMaxAbsDiff(outDisp, ref, m) <= tol, "MatVec dispatched mismatch")
+		mvCases += 1
+		idx += 1
+	}
+	t.Equal(mvCases, 16)
+
+	// 24 MatMul shapes spanning 32x32 tile boundaries and vector tails.
+	let mmM: List[I64] = [1, 1, 5, 2, 3, 4, 4, 5, 7, 8, 9, 15, 16, 17, 31, 31, 32, 32, 33, 33, 33, 35, 40, 65]
+	let mmK: List[I64] = [1, 5, 1, 3, 4, 4, 5, 7, 8, 8, 11, 16, 16, 19, 31, 32, 32, 33, 32, 33, 35, 37, 48, 33]
+	let mmN: List[I64] = [1, 1, 5, 4, 5, 4, 6, 3, 9, 8, 13, 17, 16, 23, 31, 33, 32, 31, 32, 33, 37, 33, 36, 65]
+	var mmCases: I64 = 0
+	idx = 0
+	for idx < mmM.Len() {
+		let m = mmM[idx]
+		let kDim = mmK[idx]
+		let n = mmN[idx]
+		let ad = MakeDetList(m * kDim, 307 + idx, idx % 3)
+		let bd = MakeDetList(kDim * n, 409 + idx, (idx + 2) % 3)
+		let ref = NaiveMatMul(ad, bd, m, kDim, n)
+		let outLen = m * n
+		var out128 = NewF64List(outLen)
+		var out256 = NewF64List(outLen)
+		var outDisp = NewF64List(outLen)
+		MatMulSimd128(ad, bd, var out128, m, kDim, n)
+		MatMulSimd256(ad, bd, var out256, m, kDim, n)
+		MatMulKernel(ad, bd, var outDisp, m, kDim, n)
+		let tol = 1e-11 * (1.0 + ListMaxAbs(ref, outLen))
+		t.Assert(ListMaxAbsDiff(out128, ref, outLen) <= tol, "MatMul Simd128 mismatch")
+		t.Assert(ListMaxAbsDiff(out256, ref, outLen) <= tol, "MatMul Simd256 mismatch")
+		t.Assert(ListMaxAbsDiff(outDisp, ref, outLen) <= tol, "MatMul dispatched mismatch")
+		mmCases += 1
+		idx += 1
+	}
+	t.Equal(mmCases, 24)
+}
+
+@Test
+fun TestDifferentialDecompositionsOnSimdSizes(t: ^testing.Test) {
+	// Verify LU, Cholesky, QR, QrFull, and LstSq on non-multiple-of-4/2 dimensions.
+	for n in [5, 9, 17, 33] {
+		var spd = Matrix.Zeros(n, n)
+		var r: I64 = 0
+		for r < n {
+			var c: I64 = 0
+			for c < n {
+				if r == c {
+					spd.Set(r, c, n as F64 * 2.0 + 3.0)
+				} else {
+					let d = (r - c) as F64
+					spd.Set(r, c, 0.25 / (1.0 + d * d))
+				}
+				c += 1
+			}
+			r += 1
+		}
+
+		let lu = match Lu(spd) {
+			.Ok(res) => res
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		let pa = match MatMul(lu.PermutationMatrix(), spd) {
+			.Ok(m) => m
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		let luProd = match MatMul(lu.l, lu.u) {
+			.Ok(m) => m
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		t.Assert(pa.ApproxEq(luProd, 1e-10), "SIMD LU P*A == L*U")
+
+		let chol = match Cholesky(spd) {
+			.Ok(m) => m
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		let cholProd = match MatMul(chol, chol.Transpose()) {
+			.Ok(m) => m
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		t.Assert(cholProd.ApproxEq(spd, 1e-10), "SIMD Cholesky L*L^T == A")
+
+		let qr = match Qr(spd) {
+			.Ok(pair) => pair
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		let qrProd = match MatMul(qr.0, qr.1) {
+			.Ok(m) => m
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		t.Assert(qrProd.ApproxEq(spd, 1e-10), "SIMD Qr Q*R == A")
+
+		let rhs = Vector{ data: MakeDetList(n, 503 + n, 1) }
+		let sol = match LstSq(spd, rhs) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		let ax = match MatVec(spd, sol) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		t.Assert(ax.ApproxEq(rhs, 1e-10), "SIMD LstSq A*x == b")
+
+		let qrf = match QrFull(spd) {
+			.Ok(pair) => pair
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		let qrfProd = match MatMul(qrf.0, qrf.1) {
+			.Ok(m) => m
+			.Err(e) => {
+				t.Fail(e)
+				return
+			}
+		}
+		t.Assert(qrfProd.ApproxEq(spd, 1e-10), "SIMD QrFull Q*R == A")
+	}
+}

@@ -17,13 +17,13 @@ Pure-Lin dense `Vector`, `Matrix`, and N-dimensional `Tensor` linear algebra lib
 
 ## Performance
 
-Hot numeric inner kernels (`Dot`, `Axpy`, `MatMul`, `MatVec`, `Add`, `Sub`, `Hadamard`, `Scale`, `ReLU`, and scaled `L2` norms) are annotated `@NoGC`, contain zero `unsafe` blocks, and dispatch dynamically via `core.cpu.Has(...)` to `core.simd.F64x4` (AVX2/FMA3 on x86_64), `core.simd.F64x2` (SSE4.2 on x86_64, ASIMD/NEON on AArch64), or portable scalar fallbacks. Matrix products use 32x32 cache-blocked tiles with register-accumulated SIMD loops, and QR/least squares share compact in-place Householder factors. Requires Lin >= 0.21.0.
+Hot numeric inner kernels (`Dot`, `Axpy`, `MatMul`, `MatVec`, `Transpose`, `LU`, `Cholesky`, `QR`, `Add`, `Sub`, `Hadamard`, `Scale`, `ReLU`, `Softmax`, and `L2` norms) are annotated `@NoGC`, use private bounds-checked `fixed + unsafe` pointer kernels (zero `unsafe` in any public API), and dispatch dynamically via `core.cpu.Has(...)` to `core.simd.F64x4` (AVX2/FMA3 on x86_64), `core.simd.F64x2` (SSE4.2 on x86_64, ASIMD/NEON on AArch64), or portable scalar fallbacks. Matrix products use 32x32 cache-blocked tiles with register-accumulated SIMD loops, `Transpose` uses 16x16 cache-blocked tiles, and QR/least squares share compact in-place Householder factors. Requires Lin >= 0.21.0.
 
 ## Installation
 
 ```toml
 [dependencies]
-"lin-community/linalg" = "0.2.0"
+"lin-community/linalg" = "0.2.1"
 ```
 
 ```bash

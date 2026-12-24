@@ -10,6 +10,7 @@ fun LuFactorKernel(var ud: List[F64], var ld: List[F64], var perm: List[I64], n:
 	let use256 = HasSimd256()
 	let use128 = HasSimd128()
 	fixed (ud, ld, perm) {
+		// SAFETY: Buffers are pinned and `n * n <= ud.Len(), ld.Len()`, `n <= perm.Len()` checked above; SIMD dispatch runtime-checked.
 		unsafe {
 			let pu = ud.AsPtr()
 			let pl = ld.AsPtr()
@@ -104,6 +105,7 @@ fun LuFactorKernel(var ud: List[F64], var ld: List[F64], var perm: List[I64], n:
 fun LuDiagNonSingularKernel(ud: List[F64], n: I64, tol: F64) -> Bool {
 	if n <= 0 || n * n > ud.Len() { return false }
 	fixed (ud) {
+		// SAFETY: `ud` is pinned and `0 < n * n <= ud.Len()` is checked above.
 		unsafe {
 			let pu = ud.AsPtr()
 			var i: I64 = 0
@@ -125,6 +127,7 @@ fun LuSolveMatrixKernel(ld: List[F64], ud: List[F64], perm: List[I64], bd: List[
 		return
 	}
 	fixed (ld, ud, perm, bd, od, scratch) {
+		// SAFETY: Buffers are pinned and `nn <= ld.Len(), ud.Len()`, `n <= perm.Len(), scratch.Len()`, `nRhs <= bd.Len(), od.Len()` checked above.
 		unsafe {
 			let pl = ld.AsPtr()
 			let pu = ud.AsPtr()
@@ -315,6 +318,7 @@ pub fun Cond(a: Matrix) -> F64 ! String {
 fun CheckSymmetricKernel(ad: List[F64], n: I64, symTol: F64) -> Bool {
 	if n <= 0 || n * n > ad.Len() { return false }
 	fixed (ad) {
+		// SAFETY: `ad` is pinned and `0 < n * n <= ad.Len()` is checked above.
 		unsafe {
 			let pa = ad.AsPtr()
 			var r: I64 = 0
@@ -338,6 +342,7 @@ fun CholeskyKernel(ad: List[F64], var ld: List[F64], n: I64, pdTol: F64) -> Bool
 	let use256 = HasSimd256()
 	let use128 = HasSimd128()
 	fixed (ad, ld) {
+		// SAFETY: Buffers are pinned, `0 < n * n <= ad.Len(), ld.Len()` checked above, and SIMD dispatch runtime-checked.
 		unsafe {
 			let pa = ad.AsPtr()
 			let pl = ld.AsPtr()
@@ -403,6 +408,7 @@ fun QrFullKernel(var qd: List[F64], var rd: List[F64], var x: List[F64], m: I64,
 	let use256 = HasSimd256()
 	let use128 = HasSimd128()
 	fixed (qd, rd, x) {
+		// SAFETY: Buffers are pinned, `m * m <= qd.Len()`, `m * n <= rd.Len()`, `m <= x.Len()`, `m >= n` checked above.
 		unsafe {
 			let pq = qd.AsPtr()
 			let pr = rd.AsPtr()

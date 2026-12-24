@@ -388,6 +388,7 @@ pub fun BroadcastMul(a: Tensor, b: Tensor) -> Tensor ! String {
 fun SoftmaxKernel(data: List[F64], var out: List[F64], n: I64) {
 	if n <= 0 || n > data.Len() || n > out.Len() { return }
 	fixed (data, out) {
+		// SAFETY: Buffers are pinned, `0 < n <= data.Len(), out.Len()` checked above, and SIMD dispatch runtime-checked.
 		unsafe {
 			let pd = data.AsPtr()
 			let po = out.AsPtr()
@@ -438,6 +439,7 @@ fun SoftmaxKernel(data: List[F64], var out: List[F64], n: I64) {
 fun VectorScaleInPlaceKernel(var od: List[F64], n: I64, factor: F64) {
 	if n <= 0 || n > od.Len() { return }
 	fixed (od) {
+		// SAFETY: `od` is pinned, `0 < n <= od.Len()` checked above, and SIMD dispatch runtime-checked.
 		unsafe {
 			let po = od.AsPtr()
 			var i: I64 = 0

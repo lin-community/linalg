@@ -14,6 +14,7 @@ fun FactorHouseholderQrKernel(var rd: List[F64], var rhs: List[F64], var v0: Lis
 	let use256 = HasSimd256()
 	let use128 = HasSimd128()
 	fixed (rd, rhs, v0, neg, x) {
+		// SAFETY: Buffers are pinned and dimensions for `rd`, `x`, optional `rhs`, and optional `v0`/`neg` are checked above.
 		unsafe {
 			let pr = rd.AsPtr()
 			let pRhs = rhs.AsPtr()
@@ -139,6 +140,7 @@ fun FactorHouseholderQr(a: Matrix, var rhs: List[F64], applyRhs: Bool, keepRefle
 fun ThinRKernel(rd: List[F64], var rData: List[F64], n: I64) {
 	if n <= 0 || n * n > rd.Len() || n * n > rData.Len() { return }
 	fixed (rd, rData) {
+		// SAFETY: Buffers are pinned and `0 < n * n <= rd.Len(), rData.Len()` is checked above.
 		unsafe {
 			let pr = rd.AsPtr()
 			let po = rData.AsPtr()
@@ -160,6 +162,7 @@ fun ThinRKernel(rd: List[F64], var rData: List[F64], n: I64) {
 fun ThinQInitKernel(var qData: List[F64], m: I64, n: I64) {
 	if m <= 0 || n <= 0 || m * n > qData.Len() { return }
 	fixed (qData) {
+		// SAFETY: `qData` is pinned and `0 < m * n <= qData.Len()` is checked above.
 		unsafe {
 			let pq = qData.AsPtr()
 			var i: I64 = 0
@@ -182,6 +185,7 @@ fun ThinQApplyKernel(var qData: List[F64], rd: List[F64], v0: List[F64], neg: Li
 		return
 	}
 	fixed (qData, rd, v0, neg) {
+		// SAFETY: Buffers are pinned and `m * n <= qData.Len(), rd.Len()`, `n <= v0.Len(), neg.Len()`, `m >= n` checked above.
 		unsafe {
 			let pq = qData.AsPtr()
 			let pr = rd.AsPtr()
@@ -230,6 +234,7 @@ fun ThinQApplyKernel(var qData: List[F64], rd: List[F64], v0: List[F64], neg: Li
 fun BackSubUpperKernel(rd: List[F64], b: List[F64], var out: List[F64], n: I64) {
 	if n <= 0 || n * n > rd.Len() || n > b.Len() || n > out.Len() { return }
 	fixed (rd, b, out) {
+		// SAFETY: Buffers are pinned and `n * n <= rd.Len()`, `n <= b.Len(), out.Len()` are checked above.
 		unsafe {
 			let pr = rd.AsPtr()
 			let pb = b.AsPtr()
@@ -320,6 +325,7 @@ pub fun LstSq(a: Matrix, b: Vector) -> Vector ! String {
 fun InitSymAvgKernel(ad: List[F64], var dd: List[F64], n: I64) {
 	if n <= 0 || n * n > ad.Len() || n * n > dd.Len() { return }
 	fixed (ad, dd) {
+		// SAFETY: Buffers are pinned and `0 < n * n <= ad.Len(), dd.Len()` is checked above.
 		unsafe {
 			let pa = ad.AsPtr()
 			let pd = dd.AsPtr()
@@ -344,6 +350,7 @@ fun InitSymAvgKernel(ad: List[F64], var dd: List[F64], n: I64) {
 fun JacobiSweepsKernel(var d: List[F64], var v: List[F64], n: I64, maxIter: I64, effTol: F64) -> Bool {
 	if n <= 0 || n * n > d.Len() || n * n > v.Len() { return false }
 	fixed (d, v) {
+		// SAFETY: Buffers are pinned and `0 < n * n <= d.Len(), v.Len()` is checked above.
 		unsafe {
 			let pd = d.AsPtr()
 			let pv = v.AsPtr()

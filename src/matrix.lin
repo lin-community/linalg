@@ -2,8 +2,10 @@ import core.cpu
 import core.math
 import core.simd
 
+// SAFETY: Caller must guarantee `pa` has `m * kDim`, `pb` has `kDim * n`, and non-aliasing `po` is writable for `m * n` `F64` elements.
 @NoGC
 unsafe fun MatMulPtrScalar(pa: *F64, pb: *F64, po: *F64, m: I64, kDim: I64, n: I64) {
+	// SAFETY: Loop bounds keep all tile offsets within `pa[0..m*kDim]`, `pb[0..kDim*n]`, and `po[0..m*n]`.
 	unsafe {
 		FillF64Ptr(po, m * n, 0.0)
 		var iBlock: I64 = 0
@@ -39,8 +41,10 @@ unsafe fun MatMulPtrScalar(pa: *F64, pb: *F64, po: *F64, m: I64, kDim: I64, n: I
 	}
 }
 
+// SAFETY: Caller must guarantee `pa` (`m*kDim`), `pb` (`kDim*n`), non-aliasing `po` (`m*n`) validity and 128-bit SIMD support.
 @NoGC
 unsafe fun MatMulPtrSimd128(pa: *F64, pb: *F64, po: *F64, m: I64, kDim: I64, n: I64) {
+	// SAFETY: Tile and SIMD loop guards keep all loads and stores within the matrix buffers.
 	unsafe {
 		FillF64Ptr(po, m * n, 0.0)
 		var iBlock: I64 = 0
@@ -114,8 +118,10 @@ unsafe fun MatMulPtrSimd128(pa: *F64, pb: *F64, po: *F64, m: I64, kDim: I64, n: 
 	}
 }
 
+// SAFETY: Caller must guarantee `pa` (`m*kDim`), `pb` (`kDim*n`), non-aliasing `po` (`m*n`) validity and AVX2 (256-bit SIMD) support.
 @NoGC
 unsafe fun MatMulPtrSimd256(pa: *F64, pb: *F64, po: *F64, m: I64, kDim: I64, n: I64) {
+	// SAFETY: Tile and SIMD loop guards keep all loads and stores within the matrix buffers.
 	unsafe {
 		FillF64Ptr(po, m * n, 0.0)
 		var iBlock: I64 = 0
@@ -175,6 +181,7 @@ fun MatMulScalar(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim: 
 	if m <= 0 || kDim <= 0 || n <= 0 { return }
 	if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() { return }
 	fixed (ad, bd, od) {
+		// SAFETY: Buffers are pinned and `m * kDim <= ad.Len()`, `kDim * n <= bd.Len()`, `m * n <= od.Len()` checked above.
 		unsafe {
 			MatMulPtrScalar(ad.AsPtr(), bd.AsPtr(), od.AsPtr(), m, kDim, n)
 		}
@@ -186,6 +193,7 @@ fun MatMulSimd128(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim:
 	if m <= 0 || kDim <= 0 || n <= 0 { return }
 	if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() { return }
 	fixed (ad, bd, od) {
+		// SAFETY: Buffers are pinned and `m * kDim <= ad.Len()`, `kDim * n <= bd.Len()`, `m * n <= od.Len()` checked above.
 		unsafe {
 			MatMulPtrSimd128(ad.AsPtr(), bd.AsPtr(), od.AsPtr(), m, kDim, n)
 		}
@@ -197,6 +205,7 @@ fun MatMulSimd256(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim:
 	if m <= 0 || kDim <= 0 || n <= 0 { return }
 	if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() { return }
 	fixed (ad, bd, od) {
+		// SAFETY: Buffers are pinned and `m * kDim <= ad.Len()`, `kDim * n <= bd.Len()`, `m * n <= od.Len()` checked above.
 		unsafe {
 			MatMulPtrSimd256(ad.AsPtr(), bd.AsPtr(), od.AsPtr(), m, kDim, n)
 		}
@@ -210,6 +219,7 @@ fun MatMulKernel(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim: 
 	let use256 = HasSimd256()
 	let use128 = HasSimd128()
 	fixed (ad, bd, od) {
+		// SAFETY: Buffers are pinned and `m * kDim <= ad.Len()`, `kDim * n <= bd.Len()`, `m * n <= od.Len()` checked above.
 		unsafe {
 			let pa = ad.AsPtr()
 			let pb = bd.AsPtr()

@@ -74,8 +74,10 @@ pub fun Hypot(a: F64, b: F64) -> F64 {
 	hi * SqrtAcc(1.0 + r * r)
 }
 
+// SAFETY: Caller must guarantee `pv` is valid for reading at least `n` contiguous `F64` elements.
 @NoGC
 unsafe fun SumSqScaledPtrScalar(pv: *F64, n: I64, invMax: F64) -> F64 {
+	// SAFETY: Precondition ensures `pv[0..n]` is valid for reads.
 	unsafe {
 		var sumSq = 0.0
 		var i: I64 = 0
@@ -88,8 +90,10 @@ unsafe fun SumSqScaledPtrScalar(pv: *F64, n: I64, invMax: F64) -> F64 {
 	}
 }
 
+// SAFETY: Caller must guarantee `pv` is valid for reading `n` `F64` elements and CPU supports 128-bit SIMD.
 @NoGC
 unsafe fun SumSqScaledPtrSimd128(pv: *F64, n: I64, invMax: F64) -> F64 {
+	// SAFETY: Loop guards keep all SIMD loads and scalar tail accesses within `pv[0..n]`.
 	unsafe {
 		let vInv = simd.F64x2.Splat(invMax)
 		var acc0 = simd.F64x2.Zero()
@@ -123,8 +127,10 @@ unsafe fun SumSqScaledPtrSimd128(pv: *F64, n: I64, invMax: F64) -> F64 {
 	}
 }
 
+// SAFETY: Caller must guarantee `pv` is valid for reading `n` `F64` elements and CPU supports AVX2 (256-bit SIMD).
 @NoGC
 unsafe fun SumSqScaledPtrSimd256(pv: *F64, n: I64, invMax: F64) -> F64 {
+	// SAFETY: Loop guards keep all SIMD loads and scalar tail accesses within `pv[0..n]`.
 	unsafe {
 		let vInv = simd.F64x4.Splat(invMax)
 		var acc0 = simd.F64x4.Zero()
@@ -156,6 +162,7 @@ unsafe fun SumSqScaledPtrSimd256(pv: *F64, n: I64, invMax: F64) -> F64 {
 fun SumSqScaledScalar(values: List[F64], n: I64, invMax: F64) -> F64 {
 	if n <= 0 || n > values.Len() { return 0.0 }
 	fixed (values) {
+		// SAFETY: `values` is pinned and `0 < n <= values.Len()` is checked above.
 		unsafe {
 			SumSqScaledPtrScalar(values.AsPtr(), n, invMax)
 		}
@@ -166,6 +173,7 @@ fun SumSqScaledScalar(values: List[F64], n: I64, invMax: F64) -> F64 {
 fun SumSqScaledSimd128(values: List[F64], n: I64, invMax: F64) -> F64 {
 	if n <= 0 || n > values.Len() { return 0.0 }
 	fixed (values) {
+		// SAFETY: `values` is pinned and `0 < n <= values.Len()` is checked above.
 		unsafe {
 			SumSqScaledPtrSimd128(values.AsPtr(), n, invMax)
 		}
@@ -176,15 +184,18 @@ fun SumSqScaledSimd128(values: List[F64], n: I64, invMax: F64) -> F64 {
 fun SumSqScaledSimd256(values: List[F64], n: I64, invMax: F64) -> F64 {
 	if n <= 0 || n > values.Len() { return 0.0 }
 	fixed (values) {
+		// SAFETY: `values` is pinned and `0 < n <= values.Len()` is checked above.
 		unsafe {
 			SumSqScaledPtrSimd256(values.AsPtr(), n, invMax)
 		}
 	}
 }
 
+// SAFETY: Caller must guarantee `pv` is valid for reading at least `n` contiguous `F64` elements.
 @NoGC
 unsafe fun ScaledL2NormPtr(pv: *F64, n: I64) -> F64 {
 	if n <= 0 { return 0.0 }
+	// SAFETY: `n > 0`, `pv[0..n]` is valid per caller precondition, and SIMD dispatch is runtime-checked.
 	unsafe {
 		// Fast single-pass sum of squares for the normal floating-point range (no overflow,
 		// underflow, Inf, or NaN can escape the [1e-260, 1e+260] guard).
@@ -263,6 +274,7 @@ unsafe fun ScaledL2NormPtr(pv: *F64, n: I64) -> F64 {
 fun ScaledL2NormRange(values: List[F64], n: I64) -> F64 {
 	if n <= 0 || n > values.Len() { return 0.0 }
 	fixed (values) {
+		// SAFETY: `values` is pinned and `0 < n <= values.Len()` is checked above.
 		unsafe {
 			ScaledL2NormPtr(values.AsPtr(), n)
 		}
@@ -274,9 +286,11 @@ fun ScaledL2Norm(values: List[F64]) -> F64 {
 	ScaledL2NormRange(values, values.Len())
 }
 
+// SAFETY: Caller must guarantee `p` is uniquely writable for at least `n` contiguous `F64` elements.
 @NoGC
 unsafe fun FillF64Ptr(p: *F64, n: I64, val: F64) {
 	if n <= 0 { return }
+	// SAFETY: Loop guards keep all SIMD and scalar stores within `p[0..n]`; dispatch is runtime-checked.
 	unsafe {
 		var i: I64 = 0
 		if HasSimd256() {
@@ -317,6 +331,7 @@ fun FillF64(var data: List[F64], val: F64) {
 	let n = data.Len()
 	if n <= 0 { return }
 	fixed (data) {
+		// SAFETY: `data` is pinned and `n == data.Len() > 0` is checked above.
 		unsafe {
 			FillF64Ptr(data.AsPtr(), n, val)
 		}
@@ -327,6 +342,7 @@ fun FillF64(var data: List[F64], val: F64) {
 fun NewUninitF64List(n: I64) -> List[F64] {
 	if n <= 0 { return [] }
 	var out = List[F64].WithCapacity(n)
+	// SAFETY: Capacity is at least `n`; `F64` is plain data and callers overwrite all `n` elements before reading.
 	unsafe {
 		out.SetLen(n)
 	}
@@ -347,10 +363,12 @@ fun NewF64List(n: I64) -> List[F64] {
 fun NewI64List(n: I64) -> List[I64] {
 	if n <= 0 { return [] }
 	var out = List[I64].WithCapacity(n)
+	// SAFETY: Capacity is at least `n`; all `n` slots are zero-initialized in the loop immediately below.
 	unsafe {
 		out.SetLen(n)
 	}
 	fixed (out) {
+		// SAFETY: `out` is pinned and has length `n`, so `p[0..n]` is valid for writes.
 		unsafe {
 			let p = out.AsPtr()
 			var i: I64 = 0
@@ -366,10 +384,12 @@ fun NewI64List(n: I64) -> List[I64] {
 fun NewBoolList(n: I64) -> List[Bool] {
 	if n <= 0 { return [] }
 	var out = List[Bool].WithCapacity(n)
+	// SAFETY: Capacity is at least `n`; all `n` slots are initialized to `false` in the loop immediately below.
 	unsafe {
 		out.SetLen(n)
 	}
 	fixed (out) {
+		// SAFETY: `out` is pinned and has length `n`, so `p[0..n]` is valid for writes.
 		unsafe {
 			let p = out.AsPtr()
 			var i: I64 = 0
@@ -384,8 +404,10 @@ fun NewBoolList(n: I64) -> List[Bool] {
 
 // --- SIMD Dot Product Kernels (F64x4 / F64x2 / scalar fallback) ---
 
+// SAFETY: Caller must guarantee `pa` and `pb` are each valid for reading at least `n` contiguous `F64` elements.
 @NoGC
 unsafe fun DotSlicePtrScalar(pa: *F64, pb: *F64, n: I64) -> F64 {
+	// SAFETY: Precondition ensures `pa[0..n]` and `pb[0..n]` are valid for reads.
 	unsafe {
 		var sum = 0.0
 		var comp = 0.0
@@ -405,8 +427,10 @@ unsafe fun DotSlicePtrScalar(pa: *F64, pb: *F64, n: I64) -> F64 {
 	}
 }
 
+// SAFETY: Caller must guarantee `pa` and `pb` are valid for reading `n` `F64` elements and CPU supports 128-bit SIMD.
 @NoGC
 unsafe fun DotSlicePtrSimd128(pa: *F64, pb: *F64, n: I64) -> F64 {
+	// SAFETY: Loop guards keep all SIMD loads and scalar tail accesses within `[0..n]`.
 	unsafe {
 		var acc0 = simd.F64x2.Zero()
 		var acc1 = simd.F64x2.Zero()
@@ -433,8 +457,10 @@ unsafe fun DotSlicePtrSimd128(pa: *F64, pb: *F64, n: I64) -> F64 {
 	}
 }
 
+// SAFETY: Caller must guarantee `pa` and `pb` are valid for reading `n` `F64` elements and CPU supports AVX2 (256-bit SIMD).
 @NoGC
 unsafe fun DotSlicePtrSimd256(pa: *F64, pb: *F64, n: I64) -> F64 {
+	// SAFETY: Loop guards keep all SIMD loads and scalar tail accesses within `[0..n]`.
 	unsafe {
 		var acc0 = simd.F64x4.Zero()
 		var acc1 = simd.F64x4.Zero()
@@ -463,6 +489,7 @@ fun DotSliceScalar(ad: List[F64], aOff: I64, bd: List[F64], bOff: I64, n: I64) -
 		return 0.0
 	}
 	fixed (ad, bd) {
+		// SAFETY: Buffers are pinned and `aOff + n <= ad.Len()`, `bOff + n <= bd.Len()` are checked above.
 		unsafe {
 			DotSlicePtrScalar(ad.AsPtr() + aOff, bd.AsPtr() + bOff, n)
 		}
@@ -475,6 +502,7 @@ fun DotSliceSimd128(ad: List[F64], aOff: I64, bd: List[F64], bOff: I64, n: I64) 
 		return 0.0
 	}
 	fixed (ad, bd) {
+		// SAFETY: Buffers are pinned and `aOff + n <= ad.Len()`, `bOff + n <= bd.Len()` are checked above.
 		unsafe {
 			DotSlicePtrSimd128(ad.AsPtr() + aOff, bd.AsPtr() + bOff, n)
 		}
@@ -487,6 +515,7 @@ fun DotSliceSimd256(ad: List[F64], aOff: I64, bd: List[F64], bOff: I64, n: I64) 
 		return 0.0
 	}
 	fixed (ad, bd) {
+		// SAFETY: Buffers are pinned and `aOff + n <= ad.Len()`, `bOff + n <= bd.Len()` are checked above.
 		unsafe {
 			DotSlicePtrSimd256(ad.AsPtr() + aOff, bd.AsPtr() + bOff, n)
 		}
@@ -497,6 +526,7 @@ fun DotSliceSimd256(ad: List[F64], aOff: I64, bd: List[F64], bOff: I64, n: I64) 
 fun DotKernel(ad: List[F64], bd: List[F64], n: I64) -> F64 {
 	if n <= 0 || n > ad.Len() || n > bd.Len() { return 0.0 }
 	fixed (ad, bd) {
+		// SAFETY: Buffers are pinned, `0 < n <= ad.Len(), bd.Len()` checked above, and SIMD dispatch is runtime-checked.
 		unsafe {
 			let pa = ad.AsPtr()
 			let pb = bd.AsPtr()
@@ -513,8 +543,10 @@ fun DotKernel(ad: List[F64], bd: List[F64], n: I64) -> F64 {
 
 // --- SIMD AXPY Kernels: y[0..n] += alpha * x[0..n] ---
 
+// SAFETY: Caller must guarantee `py` is writable and `px` is readable for at least `n` contiguous `F64` elements.
 @NoGC
 unsafe fun AxpySlicePtrScalar(py: *F64, px: *F64, n: I64, alpha: F64) {
+	// SAFETY: Precondition ensures `py[0..n]` is writable and `px[0..n]` is readable.
 	unsafe {
 		var i: I64 = 0
 		for i < n {

@@ -6,6 +6,7 @@ import core.simd
 fun VectorScaleKernel(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
 	if n <= 0 || n > od.Len() || n > ad.Len() { return }
 	fixed (od, ad) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
 		unsafe {
 			let po = od.AsPtr()
 			let pa = ad.AsPtr()
@@ -35,6 +36,7 @@ fun VectorScaleKernel(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
 fun VectorReluScalar(var od: List[F64], ad: List[F64], n: I64) {
 	if n <= 0 || n > od.Len() || n > ad.Len() { return }
 	fixed (od, ad) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
 		unsafe {
 			let po = od.AsPtr()
 			let pa = ad.AsPtr()
@@ -52,6 +54,7 @@ fun VectorReluScalar(var od: List[F64], ad: List[F64], n: I64) {
 fun VectorReluSimd128(var od: List[F64], ad: List[F64], n: I64) {
 	if n <= 0 || n > od.Len() || n > ad.Len() { return }
 	fixed (od, ad) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
 		unsafe {
 			let po = od.AsPtr()
 			let pa = ad.AsPtr()
@@ -74,6 +77,7 @@ fun VectorReluSimd128(var od: List[F64], ad: List[F64], n: I64) {
 fun VectorReluSimd256(var od: List[F64], ad: List[F64], n: I64) {
 	if n <= 0 || n > od.Len() || n > ad.Len() { return }
 	fixed (od, ad) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
 		unsafe {
 			let po = od.AsPtr()
 			let pa = ad.AsPtr()
@@ -96,6 +100,7 @@ fun VectorReluSimd256(var od: List[F64], ad: List[F64], n: I64) {
 fun VectorReluKernel(var od: List[F64], ad: List[F64], n: I64) {
 	if n <= 0 || n > od.Len() || n > ad.Len() { return }
 	fixed (od, ad) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
 		unsafe {
 			let po = od.AsPtr()
 			let pa = ad.AsPtr()
@@ -342,6 +347,7 @@ fun ExtractRowKernel(ad: List[F64], var out: List[F64], rowBase: I64, cols: I64)
 		return
 	}
 	fixed (ad, out) {
+		// SAFETY: Buffers are pinned and `rowBase + cols <= ad.Len()`, `cols <= out.Len()` are checked above.
 		unsafe {
 			let pa = ad.AsPtr() + rowBase
 			let po = out.AsPtr()
@@ -360,6 +366,7 @@ fun ExtractColKernel(ad: List[F64], var out: List[F64], rows: I64, cols: I64, co
 		return
 	}
 	fixed (ad, out) {
+		// SAFETY: Buffers are pinned and `rows * cols <= ad.Len()`, `rows <= out.Len()`, `0 <= col < cols` checked above.
 		unsafe {
 			let pa = ad.AsPtr()
 			let po = out.AsPtr()
@@ -380,6 +387,7 @@ fun ExtractSliceKernel(ad: List[F64], var out: List[F64], cols: I64, rs: I64, re
 		return
 	}
 	fixed (ad, out) {
+		// SAFETY: Buffers are pinned and slice bounds `re * cols <= ad.Len()`, `nr * nc <= out.Len()` are checked above.
 		unsafe {
 			let pa = ad.AsPtr()
 			let po = out.AsPtr()
@@ -405,6 +413,7 @@ fun TransposeKernel(ad: List[F64], var od: List[F64], rows: I64, cols: I64) {
 	let total = rows * cols
 	if total > ad.Len() || total > od.Len() { return }
 	fixed (ad, od) {
+		// SAFETY: Buffers are pinned and `total == rows * cols <= ad.Len(), od.Len()` is checked above.
 		unsafe {
 			let pa = ad.AsPtr()
 			let po = od.AsPtr()
@@ -438,6 +447,7 @@ fun MatVecScalar(ad: List[F64], xd: List[F64], var od: List[F64], m: I64, n: I64
 		return
 	}
 	fixed (ad, xd, od) {
+		// SAFETY: Buffers are pinned and `m * n <= ad.Len()`, `n <= xd.Len()`, `m <= od.Len()` are checked above.
 		unsafe {
 			let pa = ad.AsPtr()
 			let px = xd.AsPtr()
@@ -464,6 +474,7 @@ fun MatVecSimd128(ad: List[F64], xd: List[F64], var od: List[F64], m: I64, n: I6
 		return
 	}
 	fixed (ad, xd, od) {
+		// SAFETY: Buffers are pinned and `m * n <= ad.Len()`, `n <= xd.Len()`, `m <= od.Len()` are checked above.
 		unsafe {
 			let pa = ad.AsPtr()
 			let px = xd.AsPtr()
@@ -483,6 +494,7 @@ fun MatVecSimd256(ad: List[F64], xd: List[F64], var od: List[F64], m: I64, n: I6
 		return
 	}
 	fixed (ad, xd, od) {
+		// SAFETY: Buffers are pinned and `m * n <= ad.Len()`, `n <= xd.Len()`, `m <= od.Len()` are checked above.
 		unsafe {
 			let pa = ad.AsPtr()
 			let px = xd.AsPtr()
@@ -504,6 +516,7 @@ fun MatVecKernel(ad: List[F64], xd: List[F64], var od: List[F64], m: I64, n: I64
 	let use256 = HasSimd256()
 	let use128 = HasSimd128()
 	fixed (ad, xd, od) {
+		// SAFETY: Buffers are pinned and `m * n <= ad.Len()`, `n <= xd.Len()`, `m <= od.Len()` are checked above.
 		unsafe {
 			let pa = ad.AsPtr()
 			let px = xd.AsPtr()

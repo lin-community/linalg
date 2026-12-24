@@ -1,0 +1,494 @@
+import core.cpu
+import core.math
+import core.simd
+
+fun ComputeNumelChecked(shape: List[I64]) -> I64 ! String {
+	if shape.Len() == 0 {
+		return .Err("linalg: tensor shape must have at least one dimension")
+	}
+	var prod: I64 = 1
+	for d in shape {
+		if d <= 0 { return .Err("linalg: tensor shape dimensions must be positive") }
+		prod *= d
+	}
+	.Ok(prod)
+}
+
+fun ComputeStrides(shape: List[I64]) -> List[I64] {
+	let ndim = shape.Len()
+	var strides: List[I64] = []
+	var i: I64 = 0
+	for i < ndim {
+		strides.Push(1)
+		i += 1
+	}
+	var k = ndim - 2
+	for k >= 0 {
+		strides.Set(k, strides[k + 1] * shape[k + 1])
+		k -= 1
+	}
+	strides
+}
+
+fun FlatIndexFromCoords(shape: List[I64], indices: List[I64]) -> I64 {
+	let ndim = shape.Len()
+	var offset: I64 = 0
+	var stride: I64 = 1
+	var k = ndim - 1
+	for k >= 0 {
+		offset += indices[k] * stride
+		stride *= shape[k]
+		k -= 1
+	}
+	offset
+}
+
+/// Dense N-dimensional C-contiguous (row-major) floating-point tensor.
+pub struct Tensor {
+	pub shape: List[I64] = []
+	pub data: List[F64] = []
+}
+
+def Tensor {
+	/// Creates an N-dimensional tensor of `shape` filled with `0.0`.
+	pub fun Zeros(shape: List[I64]) -> Tensor {
+		Tensor.Full(shape, 0.0)
+	}
+
+	/// Creates an N-dimensional tensor of `shape` filled with `1.0`.
+	pub fun Ones(shape: List[I64]) -> Tensor {
+		Tensor.Full(shape, 1.0)
+	}
+
+	/// Creates an N-dimensional tensor of `shape` filled with `val`.
+	pub fun Full(shape: List[I64], val: F64) -> Tensor {
+		if shape.Len() == 0 { return Tensor{ shape: []; data: [] } }
+		var sCopy = List[I64].WithCapacity(shape.Len())
+		var total: I64 = 1
+		for d in shape {
+			if d <= 0 { return Tensor{ shape: []; data: [] } }
+			sCopy.Push(d)
+			total *= d
+		}
+		Tensor{ shape: sCopy; data: NewFilledF64(total, val) }
+	}
+
+	/// Constructs a `Tensor` from `shape` and flat row-major `data`, validating dimension product.
+	pub fun FromData(shape: List[I64], data: List[F64]) -> Tensor ! String {
+		let total = try ComputeNumelChecked(shape)
+		if data.Len() != total {
+			return .Err("linalg: data length does not match tensor shape numel")
+		}
+		var sCopy: List[I64] = []
+		for d in shape {
+			sCopy.Push(d)
+		}
+		var dCopy: List[F64] = []
+		for v in data {
+			dCopy.Push(v)
+		}
+		.Ok(Tensor{ shape: sCopy; data: dCopy })
+	}
+
+	/// Returns the number of tensor dimensions (rank).
+	pub fun Ndim(self) -> I64 {
+		self.shape.Len()
+	}
+
+	/// Returns the total number of scalar elements in `self`.
+	pub fun Numel(self) -> I64 {
+		self.data.Len()
+	}
+
+	/// Returns a deep copy of `self`.
+	pub fun Clone(self) -> Tensor {
+		var sCopy: List[I64] = []
+		for d in self.shape {
+			sCopy.Push(d)
+		}
+		var dCopy: List[F64] = []
+		for v in self.data {
+			dCopy.Push(v)
+		}
+		Tensor{ shape: sCopy; data: dCopy }
+	}
+
+	/// Returns `true` if `self` and `other` have identical shapes and all entries differ by at most `tol`.
+	pub fun ApproxEq(self, other: Tensor, tol: F64) -> Bool {
+		if self.shape.Len() != other.shape.Len() { return false }
+		var k: I64 = 0
+		for k < self.shape.Len() {
+			if self.shape[k] != other.shape[k] { return false }
+			k += 1
+		}
+		if self.data.Len() != other.data.Len() { return false }
+		var i: I64 = 0
+		for i < self.data.Len() {
+			if math.Abs(self.data[i] - other.data[i]) > tol { return false }
+			i += 1
+		}
+		true
+	}
+
+	/// Returns a tensor with the same data reshaped to `newShape` (supports at most one `-1` inferred dimension).
+	pub fun Reshape(self, newShape: List[I64]) -> Tensor ! String {
+		if newShape.Len() == 0 {
+			return .Err("linalg: Reshape requires at least one dimension")
+		}
+		let currentNumel = self.Numel()
+		var resolved: List[I64] = []
+		var inferIdx: I64 = -1
+		var knownProd: I64 = 1
+		var i: I64 = 0
+		for i < newShape.Len() {
+			let d = newShape[i]
+			if d == -1 {
+				if inferIdx >= 0 {
+					return .Err("linalg: Reshape allows at most one inferred (-1) dimension")
+				}
+				inferIdx = i
+				resolved.Push(1)
+			} else if d <= 0 {
+				return .Err("linalg: Reshape dimensions must be positive")
+			} else {
+				knownProd *= d
+				resolved.Push(d)
+			}
+			i += 1
+		}
+
+		if inferIdx >= 0 {
+			if currentNumel == 0 || currentNumel % knownProd != 0 {
+				return .Err("linalg: cannot infer dimension in Reshape for incompatible numel")
+			}
+			let inferred = currentNumel / knownProd
+			if inferred <= 0 {
+				return .Err("linalg: inferred Reshape dimension must be positive")
+			}
+			resolved.Set(inferIdx, inferred)
+		} else if knownProd != currentNumel {
+			return .Err("linalg: Reshape numel mismatch")
+		}
+
+		var dCopy: List[F64] = []
+		for v in self.data {
+			dCopy.Push(v)
+		}
+		.Ok(Tensor{ shape: resolved; data: dCopy })
+	}
+
+	/// Reads the scalar element at multi-dimensional `indices`.
+	pub fun Get(self, indices: List[I64]) -> F64 {
+		let idx = FlatIndexFromCoords(self.shape, indices)
+		self.data[idx]
+	}
+
+	/// Updates the scalar element at multi-dimensional `indices` to `val`.
+	pub fun Set(var self, indices: List[I64], val: F64) {
+		let idx = FlatIndexFromCoords(self.shape, indices)
+		self.data.Set(idx, val)
+	}
+
+	/// NumPy-style broadcasted elementwise addition `self + other`.
+	pub fun Add(self, other: Tensor) -> Tensor ! String {
+		BroadcastAdd(self, other)
+	}
+
+	/// NumPy-style broadcasted elementwise multiplication `self * other`.
+	pub fun Mul(self, other: Tensor) -> Tensor ! String {
+		BroadcastMul(self, other)
+	}
+
+	/// Alias for NumPy-style broadcasted elementwise addition `self + other`.
+	pub fun BroadcastAdd(self, other: Tensor) -> Tensor ! String {
+		BroadcastAdd(self, other)
+	}
+
+	/// Alias for NumPy-style broadcasted elementwise multiplication `self * other`.
+	pub fun BroadcastMul(self, other: Tensor) -> Tensor ! String {
+		BroadcastMul(self, other)
+	}
+
+	/// Multiplies every element of `self` by scalar `factor`.
+	pub fun Scale(self, factor: F64) -> Tensor {
+		var sCopy = List[I64].WithCapacity(self.shape.Len())
+		sCopy.AppendAll(self.shape)
+		let n = self.data.Len()
+		var out: List[F64] = []
+		if n > 0 {
+			out = NewF64List(n)
+			VectorScaleKernel(var out, self.data, n, factor)
+		}
+		Tensor{ shape: sCopy; data: out }
+	}
+
+	/// Sums elements along `axis` (supports negative axis indexing; reduces 1D `[N]` to `[1]`).
+	pub fun SumAxis(self, axis: I64) -> Tensor ! String {
+		let ndim = self.Ndim()
+		if ndim == 0 || self.Numel() == 0 {
+			return .Err("linalg: SumAxis on empty tensor")
+		}
+		let ax = if axis < 0 { ndim + axis } else { axis }
+		if ax < 0 || ax >= ndim { return .Err("linalg: axis out of bounds in SumAxis") }
+
+		var outer: I64 = 1
+		var k: I64 = 0
+		for k < ax {
+			outer *= self.shape[k]
+			k += 1
+		}
+		let reduceLen = self.shape[ax]
+		var inner: I64 = 1
+		k = ax + 1
+		for k < ndim {
+			inner *= self.shape[k]
+			k += 1
+		}
+
+		var outShape: List[I64] = []
+		k = 0
+		for k < ndim {
+			if k != ax {
+				outShape.Push(self.shape[k])
+			}
+			k += 1
+		}
+		if outShape.Len() == 0 {
+			outShape.Push(1)
+		}
+
+		let outLen = outer * inner
+		var outData = NewF64List(outLen)
+
+		var o: I64 = 0
+		for o < outer {
+			var r: I64 = 0
+			for r < reduceLen {
+				let base = (o * reduceLen + r) * inner
+				let outBase = o * inner
+				var inIdx: I64 = 0
+				for inIdx < inner {
+					let dst = outBase + inIdx
+					outData.Set(dst, outData[dst] + self.data[base + inIdx])
+					inIdx += 1
+				}
+				r += 1
+			}
+			o += 1
+		}
+
+		.Ok(Tensor{ shape: outShape; data: outData })
+	}
+
+	/// Computes the arithmetic mean along `axis` (supports negative axis indexing; reduces 1D `[N]` to `[1]`).
+	pub fun MeanAxis(self, axis: I64) -> Tensor ! String {
+		let ndim = self.Ndim()
+		let ax = if axis < 0 { ndim + axis } else { axis }
+		let summed = try self.SumAxis(axis)
+		let count = self.shape[ax] as F64
+		.Ok(summed.Scale(1.0 / count))
+	}
+
+	/// Applies `ReLU(x) = max(0, x)` elementwise.
+	pub fun ReLU(self) -> Tensor {
+		ReLU(self)
+	}
+}
+
+fun BroadcastBinaryOp(a: Tensor, b: Tensor, isMul: Bool) -> Tensor ! String {
+	let na = a.Ndim()
+	let nb = b.Ndim()
+	if na == 0 || nb == 0 || a.Numel() == 0 || b.Numel() == 0 {
+		return .Err("linalg: cannot broadcast empty tensor")
+	}
+	let rank = math.MaxI64(na, nb)
+	var aPad: List[I64] = []
+	var bPad: List[I64] = []
+	var outShape: List[I64] = []
+
+	var k: I64 = 0
+	for k < rank {
+		let da = if k < rank - na { 1 } else { a.shape[k - (rank - na)] }
+		let db = if k < rank - nb { 1 } else { b.shape[k - (rank - nb)] }
+		if da <= 0 || db <= 0 {
+			return .Err("linalg: invalid non-positive dimension in broadcast")
+		}
+		if da != db && da != 1 && db != 1 {
+			return .Err("linalg: incompatible tensor shapes for broadcasting")
+		}
+		aPad.Push(da)
+		bPad.Push(db)
+		outShape.Push(math.MaxI64(da, db))
+		k += 1
+	}
+
+	let aContig = ComputeStrides(aPad)
+	let bContig = ComputeStrides(bPad)
+	var aStrides: List[I64] = []
+	var bStrides: List[I64] = []
+	k = 0
+	for k < rank {
+		aStrides.Push(if aPad[k] == 1 { 0 } else { aContig[k] })
+		bStrides.Push(if bPad[k] == 1 { 0 } else { bContig[k] })
+		k += 1
+	}
+
+	let outNumel = try ComputeNumelChecked(outShape)
+	var coords: List[I64] = []
+	k = 0
+	for k < rank {
+		coords.Push(0)
+		k += 1
+	}
+
+	var outData = List[F64].WithCapacity(outNumel)
+	var flat: I64 = 0
+	for flat < outNumel {
+		var aOff: I64 = 0
+		var bOff: I64 = 0
+		var d: I64 = 0
+		for d < rank {
+			let c = coords[d]
+			aOff += c * aStrides[d]
+			bOff += c * bStrides[d]
+			d += 1
+		}
+		let av = a.data[aOff]
+		let bv = b.data[bOff]
+		outData.Push(if isMul { av * bv } else { av + bv })
+
+		// Advance multi-dimensional odometer
+		var axis = rank - 1
+		for axis >= 0 {
+			let nextCoord = coords[axis] + 1
+			if nextCoord < outShape[axis] {
+				coords.Set(axis, nextCoord)
+				break
+			}
+			coords.Set(axis, 0)
+			axis -= 1
+		}
+		flat += 1
+	}
+
+	.Ok(Tensor{ shape: outShape; data: outData })
+}
+
+/// Computes NumPy-style broadcasted elementwise tensor addition `a + b`.
+pub fun BroadcastAdd(a: Tensor, b: Tensor) -> Tensor ! String {
+	BroadcastBinaryOp(a, b, false)
+}
+
+/// Computes NumPy-style broadcasted elementwise tensor multiplication `a * b`.
+pub fun BroadcastMul(a: Tensor, b: Tensor) -> Tensor ! String {
+	BroadcastBinaryOp(a, b, true)
+}
+
+@NoGC
+fun SoftmaxKernel(data: List[F64], var out: List[F64], n: I64) {
+	if n <= 0 || n > data.Len() || n > out.Len() { return }
+	fixed (data, out) {
+		unsafe {
+			let pd = data.AsPtr()
+			let po = out.AsPtr()
+			var maxVal = pd[0]
+			var i: I64 = 1
+			for i < n {
+				if pd[i] > maxVal {
+					maxVal = pd[i]
+				}
+				i += 1
+			}
+			var sumExp = 0.0
+			i = 0
+			for i < n {
+				let e = math.Exp(pd[i] - maxVal)
+				po[i] = e
+				sumExp += e
+				i += 1
+			}
+			if sumExp == 0.0 {
+				FillF64Ptr(po, n, 1.0 / n as F64)
+			} else {
+				let invSum = 1.0 / sumExp
+				i = 0
+				if HasSimd256() {
+					let vf = simd.F64x4.Splat(invSum)
+					for i + 4 <= n {
+						simd.F64x4.Load(po + i).Mul(vf).Store(po + i)
+						i += 4
+					}
+				} else if HasSimd128() {
+					let vf = simd.F64x2.Splat(invSum)
+					for i + 2 <= n {
+						simd.F64x2.Load(po + i).Mul(vf).Store(po + i)
+						i += 2
+					}
+				}
+				for i < n {
+					po[i] = po[i] * invSum
+					i += 1
+				}
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorScaleInPlaceKernel(var od: List[F64], n: I64, factor: F64) {
+	if n <= 0 || n > od.Len() { return }
+	fixed (od) {
+		unsafe {
+			let po = od.AsPtr()
+			var i: I64 = 0
+			if HasSimd256() {
+				let vf = simd.F64x4.Splat(factor)
+				for i + 4 <= n {
+					simd.F64x4.Load(po + i).Mul(vf).Store(po + i)
+					i += 4
+				}
+			} else if HasSimd128() {
+				let vf = simd.F64x2.Splat(factor)
+				for i + 2 <= n {
+					simd.F64x2.Load(po + i).Mul(vf).Store(po + i)
+					i += 2
+				}
+			}
+			for i < n {
+				po[i] = po[i] * factor
+				i += 1
+			}
+		}
+	}
+}
+
+/// Computes numerically stable softmax `exp(v_i - max(v)) / sum_j exp(v_j - max(v))` for `v`.
+pub fun Softmax(v: Vector) -> Vector {
+	let n = v.Len()
+	if n == 0 { return Vector{ data: [] } }
+	var out = NewUninitF64List(n)
+	SoftmaxKernel(v.data, var out, n)
+	Vector{ data: out }
+}
+
+/// Applies `ReLU(x) = max(0, x)` elementwise to an N-dimensional `Tensor`.
+pub fun ReLU(t: Tensor) -> Tensor {
+	var sCopy = List[I64].WithCapacity(t.shape.Len())
+	sCopy.AppendAll(t.shape)
+	let n = t.data.Len()
+	var out: List[F64] = []
+	if n > 0 {
+		out = NewUninitF64List(n)
+		VectorReluKernel(var out, t.data, n)
+	}
+	Tensor{ shape: sCopy; data: out }
+}
+
+/// Applies `ReLU(x) = max(0, x)` elementwise to a 1D `Vector`.
+pub fun ReLUVector(v: Vector) -> Vector {
+	let n = v.data.Len()
+	if n <= 0 { return Vector{ data: [] } }
+	var out = NewUninitF64List(n)
+	VectorReluKernel(var out, v.data, n)
+	Vector{ data: out }
+}

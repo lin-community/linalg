@@ -1,0 +1,14 @@
+import linalg
+
+pub fun Main() -> I64 {
+	let a = linalg.Vector.New([1.0, 2.0, 3.0, 4.0])
+	let b = linalg.Vector.New([5.0, 6.0, 7.0, 8.0])
+	match a.Dot(b) {
+		.Ok(d) => Println("dot=" + d.ToString())
+		.Err(e) => {
+			Println("error: " + e)
+			return 1
+		}
+	}
+	0
+}

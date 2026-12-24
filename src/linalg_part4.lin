@@ -1,0 +1,494 @@
+import core.cpu
+import core.math
+import core.simd
+
+@NoGC
+unsafe fun MatMulPtrScalar(pa: *F64, pb: *F64, po: *F64, m: I64, kDim: I64, n: I64) {
+	unsafe {
+		FillF64Ptr(po, m * n, 0.0)
+		var iBlock: I64 = 0
+		for iBlock < m {
+			let iEnd = if iBlock + MATMUL_BLOCK < m { iBlock + MATMUL_BLOCK } else { m }
+			var pBlock: I64 = 0
+			for pBlock < kDim {
+				let pEnd = if pBlock + MATMUL_BLOCK < kDim { pBlock + MATMUL_BLOCK } else { kDim }
+				var jBlock: I64 = 0
+				for jBlock < n {
+					let jEnd = if jBlock + MATMUL_BLOCK < n { jBlock + MATMUL_BLOCK } else { n }
+					let jLen = jEnd - jBlock
+					var i = iBlock
+					for i < iEnd {
+						let aRow = pa + i * kDim
+						let oRow = po + i * n + jBlock
+						var p = pBlock
+						for p < pEnd {
+							let aik = aRow[p]
+							if aik != 0.0 {
+								AxpySlicePtrScalar(oRow, pb + p * n + jBlock, jLen, aik)
+							}
+							p += 1
+						}
+						i += 1
+					}
+					jBlock = jEnd
+				}
+				pBlock = pEnd
+			}
+			iBlock = iEnd
+		}
+	}
+}
+
+@NoGC
+unsafe fun MatMulPtrSimd128(pa: *F64, pb: *F64, po: *F64, m: I64, kDim: I64, n: I64) {
+	unsafe {
+		FillF64Ptr(po, m * n, 0.0)
+		var iBlock: I64 = 0
+		for iBlock < m {
+			let iEnd = if iBlock + MATMUL_BLOCK < m { iBlock + MATMUL_BLOCK } else { m }
+			var pBlock: I64 = 0
+			for pBlock < kDim {
+				let pEnd = if pBlock + MATMUL_BLOCK < kDim { pBlock + MATMUL_BLOCK } else { kDim }
+				var jBlock: I64 = 0
+				for jBlock < n {
+					let jEnd = if jBlock + MATMUL_BLOCK < n { jBlock + MATMUL_BLOCK } else { n }
+					var i = iBlock
+					for i < iEnd {
+						let aRow = pa + i * kDim
+						let oRow = po + i * n
+						var j = jBlock
+						for j + 4 <= jEnd {
+							let pc = oRow + j
+							var acc0 = simd.F64x2.Load(pc)
+							var acc1 = simd.F64x2.Load(pc + 2)
+							var p = pBlock
+							for p < pEnd {
+								let aik = aRow[p]
+								if aik != 0.0 {
+									let va = simd.F64x2.Splat(aik)
+									let bPtr = pb + p * n + j
+									acc0 = va.Fma(simd.F64x2.Load(bPtr), acc0)
+									acc1 = va.Fma(simd.F64x2.Load(bPtr + 2), acc1)
+								}
+								p += 1
+							}
+							acc0.Store(pc)
+							acc1.Store(pc + 2)
+							j += 4
+						}
+						for j + 2 <= jEnd {
+							let pc = oRow + j
+							var acc = simd.F64x2.Load(pc)
+							var p = pBlock
+							for p < pEnd {
+								let aik = aRow[p]
+								if aik != 0.0 {
+									acc = simd.F64x2.Splat(aik).Fma(simd.F64x2.Load(pb + p * n + j), acc)
+								}
+								p += 1
+							}
+							acc.Store(pc)
+							j += 2
+						}
+						for j < jEnd {
+							var acc = oRow[j]
+							var p = pBlock
+							for p < pEnd {
+								let aik = aRow[p]
+								if aik != 0.0 {
+									acc += aik * pb[p * n + j]
+								}
+								p += 1
+							}
+							oRow[j] = acc
+							j += 1
+						}
+						i += 1
+					}
+					jBlock = jEnd
+				}
+				pBlock = pEnd
+			}
+			iBlock = iEnd
+		}
+	}
+}
+
+@NoGC
+unsafe fun MatMulPtrSimd256(pa: *F64, pb: *F64, po: *F64, m: I64, kDim: I64, n: I64) {
+	unsafe {
+		FillF64Ptr(po, m * n, 0.0)
+		var iBlock: I64 = 0
+		for iBlock < m {
+			let iEnd = if iBlock + MATMUL_BLOCK < m { iBlock + MATMUL_BLOCK } else { m }
+			var pBlock: I64 = 0
+			for pBlock < kDim {
+				let pEnd = if pBlock + MATMUL_BLOCK < kDim { pBlock + MATMUL_BLOCK } else { kDim }
+				var jBlock: I64 = 0
+				for jBlock < n {
+					let jEnd = if jBlock + MATMUL_BLOCK < n { jBlock + MATMUL_BLOCK } else { n }
+					var i = iBlock
+					for i < iEnd {
+						let aRow = pa + i * kDim
+						let oRow = po + i * n
+						var j = jBlock
+						for j + 4 <= jEnd {
+							let pc = oRow + j
+							var acc = simd.F64x4.Load(pc)
+							var p = pBlock
+							for p < pEnd {
+								let aik = aRow[p]
+								if aik != 0.0 {
+									acc = simd.F64x4.Splat(aik).Fma(simd.F64x4.Load(pb + p * n + j), acc)
+								}
+								p += 1
+							}
+							acc.Store(pc)
+							j += 4
+						}
+						for j < jEnd {
+							var acc = oRow[j]
+							var p = pBlock
+							for p < pEnd {
+								let aik = aRow[p]
+								if aik != 0.0 {
+									acc += aik * pb[p * n + j]
+								}
+								p += 1
+							}
+							oRow[j] = acc
+							j += 1
+						}
+						i += 1
+					}
+					jBlock = jEnd
+				}
+				pBlock = pEnd
+			}
+			iBlock = iEnd
+		}
+	}
+}
+
+@NoGC
+fun MatMulScalar(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim: I64, n: I64) {
+	if m <= 0 || kDim <= 0 || n <= 0 { return }
+	if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() { return }
+	fixed (ad, bd, od) {
+		unsafe {
+			MatMulPtrScalar(ad.AsPtr(), bd.AsPtr(), od.AsPtr(), m, kDim, n)
+		}
+	}
+}
+
+@NoGC
+fun MatMulSimd128(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim: I64, n: I64) {
+	if m <= 0 || kDim <= 0 || n <= 0 { return }
+	if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() { return }
+	fixed (ad, bd, od) {
+		unsafe {
+			MatMulPtrSimd128(ad.AsPtr(), bd.AsPtr(), od.AsPtr(), m, kDim, n)
+		}
+	}
+}
+
+@NoGC
+fun MatMulSimd256(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim: I64, n: I64) {
+	if m <= 0 || kDim <= 0 || n <= 0 { return }
+	if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() { return }
+	fixed (ad, bd, od) {
+		unsafe {
+			MatMulPtrSimd256(ad.AsPtr(), bd.AsPtr(), od.AsPtr(), m, kDim, n)
+		}
+	}
+}
+
+@NoGC
+fun MatMulKernel(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim: I64, n: I64) {
+	if m <= 0 || kDim <= 0 || n <= 0 { return }
+	if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() { return }
+	let use256 = HasSimd256()
+	let use128 = HasSimd128()
+	fixed (ad, bd, od) {
+		unsafe {
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			let po = od.AsPtr()
+			if use256 {
+				MatMulPtrSimd256(pa, pb, po, m, kDim, n)
+			} else if use128 {
+				MatMulPtrSimd128(pa, pb, po, m, kDim, n)
+			} else {
+				MatMulPtrScalar(pa, pb, po, m, kDim, n)
+			}
+		}
+	}
+}
+
+// ============================================================================
+// Matrix
+// ============================================================================
+
+/// Dense 2D row-major floating-point matrix (`rows x cols`).
+pub struct Matrix {
+	pub rows: I64 = 0
+	pub cols: I64 = 0
+	pub data: List[F64] = []
+}
+
+def Matrix {
+	/// Creates an `r x c` matrix filled with `0.0`.
+	pub fun Zeros(r: I64, c: I64) -> Matrix {
+		Matrix.Full(r, c, 0.0)
+	}
+
+	/// Creates an `r x c` matrix filled with `1.0`.
+	pub fun Ones(r: I64, c: I64) -> Matrix {
+		Matrix.Full(r, c, 1.0)
+	}
+
+	/// Creates an `r x c` matrix filled with `val`.
+	pub fun Full(r: I64, c: I64, val: F64) -> Matrix {
+		if r <= 0 || c <= 0 { return Matrix{ rows: 0; cols: 0; data: [] } }
+		let total = r * c
+		Matrix{ rows: r; cols: c; data: NewFilledF64(total, val) }
+	}
+
+	/// Creates an `n x n` identity matrix.
+	pub fun Eye(n: I64) -> Matrix {
+		if n <= 0 { return Matrix{ rows: 0; cols: 0; data: [] } }
+		var m = Matrix.Zeros(n, n)
+		var i: I64 = 0
+		for i < n {
+			m.Set(i, i, 1.0)
+			i += 1
+		}
+		m
+	}
+
+	/// Creates an `n x n` diagonal matrix with diagonal entries taken from `v`.
+	pub fun Diag(v: Vector) -> Matrix {
+		let n = v.Len()
+		if n <= 0 { return Matrix{ rows: 0; cols: 0; data: [] } }
+		var m = Matrix.Zeros(n, n)
+		var i: I64 = 0
+		for i < n {
+			m.Set(i, i, v.data[i])
+			i += 1
+		}
+		m
+	}
+
+	/// Constructs a `Matrix` from a rectangular list of row lists.
+	pub fun FromRows(rows: List[List[F64]]) -> Matrix ! String {
+		let r = rows.Len()
+		if r == 0 { return .Err("linalg: FromRows requires at least one row") }
+		let c = rows[0].Len()
+		if c == 0 { return .Err("linalg: FromRows requires at least one column") }
+		var i: I64 = 0
+		for i < r {
+			if rows[i].Len() != c { return .Err("linalg: ragged row lengths in FromRows") }
+			i += 1
+		}
+		var out = List[F64].WithCapacity(r * c)
+		i = 0
+		for i < r {
+			out.AppendSlice(rows[i].AsSlice())
+			i += 1
+		}
+		.Ok(Matrix{ rows: r; cols: c; data: out })
+	}
+
+	/// Constructs an `r x c` matrix from flat row-major `values`.
+	pub fun FromFlat(r: I64, c: I64, values: List[F64]) -> Matrix ! String {
+		if r <= 0 || c <= 0 {
+			return .Err("linalg: Matrix dimensions must be positive")
+		}
+		if values.Len() != r * c {
+			return .Err("linalg: flat data length does not match rows * cols")
+		}
+		var out = List[F64].WithCapacity(values.Len())
+		out.AppendAll(values)
+		.Ok(Matrix{ rows: r; cols: c; data: out })
+	}
+
+	/// Returns a deep copy of `self`.
+	pub fun Clone(self) -> Matrix {
+		var out: List[F64] = List[F64].WithCapacity(self.data.Len())
+		out.AppendAll(self.data)
+		Matrix{ rows: self.rows; cols: self.cols; data: out }
+	}
+
+	/// Returns the element at `(r, c)`.
+	pub fun Get(self, r: I64, c: I64) -> F64 {
+		self.data[r * self.cols + c]
+	}
+
+	/// Sets the element at `(r, c)` to `val`.
+	pub fun Set(var self, r: I64, c: I64, val: F64) {
+		self.data.Set(r * self.cols + c, val)
+	}
+
+	/// Extracts row `r` as a `Vector`.
+	pub fun Row(self, r: I64) -> Vector {
+		if self.rows <= 0 || self.cols <= 0 { return Vector{ data: [] } }
+		var out = NewUninitF64List(self.cols)
+		ExtractRowKernel(self.data, var out, r * self.cols, self.cols)
+		Vector{ data: out }
+	}
+
+	/// Extracts column `c` as a `Vector`.
+	pub fun Col(self, c: I64) -> Vector {
+		if self.rows <= 0 || self.cols <= 0 { return Vector{ data: [] } }
+		var out = NewUninitF64List(self.rows)
+		ExtractColKernel(self.data, var out, self.rows, self.cols, c)
+		Vector{ data: out }
+	}
+
+	/// Extracts the submatrix covering rows `[r0, r1)` and columns `[c0, c1)`.
+	pub fun Slice(self, r0: I64, r1: I64, c0: I64, c1: I64) -> Matrix {
+		let rs = math.ClampI64(r0, 0, self.rows)
+		let re = math.ClampI64(r1, rs, self.rows)
+		let cs = math.ClampI64(c0, 0, self.cols)
+		let ce = math.ClampI64(c1, cs, self.cols)
+		let nr = re - rs
+		let nc = ce - cs
+		if nr <= 0 || nc <= 0 { return Matrix{ rows: 0; cols: 0; data: [] } }
+		var out = NewUninitF64List(nr * nc)
+		ExtractSliceKernel(self.data, var out, self.cols, rs, re, cs, ce)
+		Matrix{ rows: nr; cols: nc; data: out }
+	}
+
+	/// Returns the transpose `self^T` (`cols x rows`).
+	pub fun Transpose(self) -> Matrix {
+		if self.rows <= 0 || self.cols <= 0 {
+			return Matrix{ rows: 0; cols: 0; data: [] }
+		}
+		let rows = self.rows
+		let cols = self.cols
+		var od = NewUninitF64List(rows * cols)
+		TransposeKernel(self.data, var od, rows, cols)
+		Matrix{ rows: cols; cols: rows; data: od }
+	}
+
+	/// Returns the sum of diagonal elements `sum_i self(i, i)`.
+	pub fun Trace(self) -> F64 {
+		let n = math.MinI64(self.rows, self.cols)
+		var sum = 0.0
+		var i: I64 = 0
+		for i < n {
+			sum += self.Get(i, i)
+			i += 1
+		}
+		sum
+	}
+
+	/// Returns the Frobenius norm `sqrt(sum_{r,c} |a_{r,c}|^2)`.
+	pub fun FrobeniusNorm(self) -> F64 {
+		ScaledL2Norm(self.data)
+	}
+
+	/// Returns `true` if `self` and `other` have identical dimensions and all entries differ by at most `tol`.
+	pub fun ApproxEq(self, other: Matrix, tol: F64) -> Bool {
+		if self.rows != other.rows || self.cols != other.cols { return false }
+		if self.data.Len() != other.data.Len() { return false }
+		var i: I64 = 0
+		for i < self.data.Len() {
+			if math.Abs(self.data[i] - other.data[i]) > tol { return false }
+			i += 1
+		}
+		true
+	}
+
+	/// Elementwise matrix addition `self + other`.
+	pub fun Add(self, other: Matrix) -> Matrix ! String {
+		if self.rows != other.rows || self.cols != other.cols {
+			return .Err("linalg: matrix shape mismatch in Add")
+		}
+		let n = self.data.Len()
+		if n <= 0 { return .Ok(Matrix{ rows: self.rows; cols: self.cols; data: [] }) }
+		var out = NewUninitF64List(n)
+		VectorAddKernel(var out, self.data, other.data, n)
+		.Ok(Matrix{ rows: self.rows; cols: self.cols; data: out })
+	}
+
+	/// Elementwise matrix subtraction `self - other`.
+	pub fun Sub(self, other: Matrix) -> Matrix ! String {
+		if self.rows != other.rows || self.cols != other.cols {
+			return .Err("linalg: matrix shape mismatch in Sub")
+		}
+		let n = self.data.Len()
+		if n <= 0 { return .Ok(Matrix{ rows: self.rows; cols: self.cols; data: [] }) }
+		var out = NewUninitF64List(n)
+		VectorSubKernel(var out, self.data, other.data, n)
+		.Ok(Matrix{ rows: self.rows; cols: self.cols; data: out })
+	}
+
+	/// Multiplies every element of `self` by scalar `factor`.
+	pub fun Scale(self, factor: F64) -> Matrix {
+		let n = self.data.Len()
+		if n <= 0 { return Matrix{ rows: self.rows; cols: self.cols; data: [] } }
+		var out = NewUninitF64List(n)
+		VectorScaleKernel(var out, self.data, n, factor)
+		Matrix{ rows: self.rows; cols: self.cols; data: out }
+	}
+
+	/// Elementwise (Hadamard) product `self * other`.
+	pub fun Hadamard(self, other: Matrix) -> Matrix ! String {
+		if self.rows != other.rows || self.cols != other.cols {
+			return .Err("linalg: matrix shape mismatch in Hadamard")
+		}
+		let n = self.data.Len()
+		if n <= 0 { return .Ok(Matrix{ rows: self.rows; cols: self.cols; data: [] }) }
+		var out = NewUninitF64List(n)
+		VectorMulKernel(var out, self.data, other.data, n)
+		.Ok(Matrix{ rows: self.rows; cols: self.cols; data: out })
+	}
+
+	/// Matrix-matrix product `self * other`.
+	pub fun MatMul(self, other: Matrix) -> Matrix ! String {
+		MatMul(self, other)
+	}
+
+	/// Matrix-vector product `self * x`.
+	pub fun MatVec(self, x: Vector) -> Vector ! String {
+		MatVec(self, x)
+	}
+
+	/// Applies `ReLU(x) = max(0, x)` elementwise.
+	pub fun ReLU(self) -> Matrix {
+		let n = self.data.Len()
+		if n <= 0 { return Matrix{ rows: self.rows; cols: self.cols; data: [] } }
+		var out = NewUninitF64List(n)
+		VectorReluKernel(var out, self.data, n)
+		Matrix{ rows: self.rows; cols: self.cols; data: out }
+	}
+}
+
+/// Computes the matrix-matrix product `a * b` (`(m x k) * (k x n) -> m x n`).
+pub fun MatMul(a: Matrix, b: Matrix) -> Matrix ! String {
+	if a.rows <= 0 || a.cols <= 0 || b.rows <= 0 || b.cols <= 0 {
+		return .Err("linalg: MatMul requires non-empty matrices")
+	}
+	if a.cols != b.rows {
+		return .Err("linalg: inner dimension mismatch in MatMul")
+	}
+	let m = a.rows
+	let kDim = a.cols
+	let n = b.cols
+	var od = NewUninitF64List(m * n)
+	MatMulKernel(a.data, b.data, var od, m, kDim, n)
+	.Ok(Matrix{ rows: m; cols: n; data: od })
+}
+
+/// Computes the matrix-vector product `a * x` (`(m x n) * n -> m`).
+pub fun MatVec(a: Matrix, x: Vector) -> Vector ! String {
+	if a.rows <= 0 || a.cols <= 0 {
+		return .Err("linalg: MatVec requires a non-empty matrix")
+	}
+	if a.cols != x.Len() { return .Err("linalg: dimension mismatch in MatVec") }
+	let m = a.rows
+	var out = NewUninitF64List(m)
+	MatVecKernel(a.data, x.data, var out, m, a.cols)
+	.Ok(Vector{ data: out })
+}

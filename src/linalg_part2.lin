@@ -1,0 +1,521 @@
+import core.cpu
+import core.math
+import core.simd
+
+@NoGC
+unsafe fun AxpySlicePtrSimd128(py: *F64, px: *F64, n: I64, alpha: F64) {
+	unsafe {
+		let va = simd.F64x2.Splat(alpha)
+		var i: I64 = 0
+		for i + 4 <= n {
+			let vy0 = simd.F64x2.Load(py + i)
+			let vy1 = simd.F64x2.Load(py + i + 2)
+			va.Fma(simd.F64x2.Load(px + i), vy0).Store(py + i)
+			va.Fma(simd.F64x2.Load(px + i + 2), vy1).Store(py + i + 2)
+			i += 4
+		}
+		for i + 2 <= n {
+			va.Fma(simd.F64x2.Load(px + i), simd.F64x2.Load(py + i)).Store(py + i)
+			i += 2
+		}
+		for i < n {
+			py[i] = py[i] + alpha * px[i]
+			i += 1
+		}
+	}
+}
+
+@NoGC
+unsafe fun AxpySlicePtrSimd256(py: *F64, px: *F64, n: I64, alpha: F64) {
+	unsafe {
+		let va = simd.F64x4.Splat(alpha)
+		var i: I64 = 0
+		for i + 4 <= n {
+			va.Fma(simd.F64x4.Load(px + i), simd.F64x4.Load(py + i)).Store(py + i)
+			i += 4
+		}
+		for i < n {
+			py[i] = py[i] + alpha * px[i]
+			i += 1
+		}
+	}
+}
+
+@NoGC
+fun AxpySliceScalar(var yd: List[F64], yOff: I64, xd: List[F64], xOff: I64, n: I64, alpha: F64) {
+	if n <= 0 || yOff < 0 || xOff < 0 || yOff + n > yd.Len() || xOff + n > xd.Len() {
+		return
+	}
+	fixed (yd, xd) {
+		unsafe {
+			AxpySlicePtrScalar(yd.AsPtr() + yOff, xd.AsPtr() + xOff, n, alpha)
+		}
+	}
+}
+
+@NoGC
+fun AxpySliceSimd128(var yd: List[F64], yOff: I64, xd: List[F64], xOff: I64, n: I64, alpha: F64) {
+	if n <= 0 || yOff < 0 || xOff < 0 || yOff + n > yd.Len() || xOff + n > xd.Len() {
+		return
+	}
+	fixed (yd, xd) {
+		unsafe {
+			AxpySlicePtrSimd128(yd.AsPtr() + yOff, xd.AsPtr() + xOff, n, alpha)
+		}
+	}
+}
+
+@NoGC
+fun AxpySliceSimd256(var yd: List[F64], yOff: I64, xd: List[F64], xOff: I64, n: I64, alpha: F64) {
+	if n <= 0 || yOff < 0 || xOff < 0 || yOff + n > yd.Len() || xOff + n > xd.Len() {
+		return
+	}
+	fixed (yd, xd) {
+		unsafe {
+			AxpySlicePtrSimd256(yd.AsPtr() + yOff, xd.AsPtr() + xOff, n, alpha)
+		}
+	}
+}
+
+@NoGC
+fun AxpySliceKernel(var yd: List[F64], yOff: I64, xd: List[F64], xOff: I64, n: I64, alpha: F64) {
+	if n <= 0 || alpha == 0.0 || yOff < 0 || xOff < 0 || yOff + n > yd.Len() || xOff + n > xd.Len() {
+		return
+	}
+	fixed (yd, xd) {
+		unsafe {
+			let py = yd.AsPtr() + yOff
+			let px = xd.AsPtr() + xOff
+			if HasSimd256() {
+				AxpySlicePtrSimd256(py, px, n, alpha)
+			} else if HasSimd128() {
+				AxpySlicePtrSimd128(py, px, n, alpha)
+			} else {
+				AxpySlicePtrScalar(py, px, n, alpha)
+			}
+		}
+	}
+}
+
+@NoGC
+fun SumKernel(ad: List[F64], n: I64) -> F64 {
+	if n <= 0 || n > ad.Len() { return 0.0 }
+	fixed (ad) {
+		unsafe {
+			let pa = ad.AsPtr()
+			var sum = 0.0
+			var comp = 0.0
+			var i: I64 = 0
+			for i < n {
+				let v = pa[i]
+				let t = sum + v
+				if math.Abs(sum) >= math.Abs(v) {
+					comp += sum - t + v
+				} else {
+					comp += v - t + sum
+				}
+				sum = t
+				i += 1
+			}
+			sum + comp
+		}
+	}
+}
+
+@NoGC
+fun NormL1Kernel(ad: List[F64], n: I64) -> F64 {
+	if n <= 0 || n > ad.Len() { return 0.0 }
+	fixed (ad) {
+		unsafe {
+			let pa = ad.AsPtr()
+			var sum = 0.0
+			var i: I64 = 0
+			for i < n {
+				sum += math.Abs(pa[i])
+				i += 1
+			}
+			sum
+		}
+	}
+}
+
+@NoGC
+fun NormInfKernel(ad: List[F64], n: I64) -> F64 {
+	if n <= 0 || n > ad.Len() { return 0.0 }
+	fixed (ad) {
+		unsafe {
+			let pa = ad.AsPtr()
+			var maxAbs = 0.0
+			var i: I64 = 0
+			for i < n {
+				let a = math.Abs(pa[i])
+				if a > maxAbs {
+					maxAbs = a
+				}
+				i += 1
+			}
+			maxAbs
+		}
+	}
+}
+
+@NoGC
+fun ArgMaxKernel(ad: List[F64], n: I64) -> I64 {
+	if n <= 0 || n > ad.Len() { return -1 }
+	fixed (ad) {
+		unsafe {
+			let pa = ad.AsPtr()
+			var bestIdx: I64 = 0
+			var bestVal = pa[0]
+			var i: I64 = 1
+			for i < n {
+				if pa[i] > bestVal {
+					bestVal = pa[i]
+					bestIdx = i
+				}
+				i += 1
+			}
+			bestIdx
+		}
+	}
+}
+
+@NoGC
+fun VarianceKernel(ad: List[F64], n: I64) -> F64 {
+	if n <= 0 || n > ad.Len() { return 0.0 }
+	let mean = SumKernel(ad, n) / n as F64
+	fixed (ad) {
+		unsafe {
+			let pa = ad.AsPtr()
+			var sumSq = 0.0
+			var i: I64 = 0
+			for i < n {
+				let d = pa[i] - mean
+				sumSq += d * d
+				i += 1
+			}
+			sumSq / n as F64
+		}
+	}
+}
+
+// --- SIMD Elementwise Kernels ---
+
+@NoGC
+fun VectorAddScalar(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	fixed (od, ad, bd) {
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i < n {
+				po[i] = pa[i] + pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorAddSimd128(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	fixed (od, ad, bd) {
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i + 2 <= n {
+				simd.F64x2.Load(pa + i).Add(simd.F64x2.Load(pb + i)).Store(po + i)
+				i += 2
+			}
+			for i < n {
+				po[i] = pa[i] + pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorAddSimd256(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	fixed (od, ad, bd) {
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i + 4 <= n {
+				simd.F64x4.Load(pa + i).Add(simd.F64x4.Load(pb + i)).Store(po + i)
+				i += 4
+			}
+			for i < n {
+				po[i] = pa[i] + pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorAddKernel(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	fixed (od, ad, bd) {
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			if HasSimd256() {
+				for i + 4 <= n {
+					simd.F64x4.Load(pa + i).Add(simd.F64x4.Load(pb + i)).Store(po + i)
+					i += 4
+				}
+			} else if HasSimd128() {
+				for i + 2 <= n {
+					simd.F64x2.Load(pa + i).Add(simd.F64x2.Load(pb + i)).Store(po + i)
+					i += 2
+				}
+			}
+			for i < n {
+				po[i] = pa[i] + pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorSubScalar(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	fixed (od, ad, bd) {
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i < n {
+				po[i] = pa[i] - pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorSubSimd128(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	fixed (od, ad, bd) {
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i + 2 <= n {
+				simd.F64x2.Load(pa + i).Sub(simd.F64x2.Load(pb + i)).Store(po + i)
+				i += 2
+			}
+			for i < n {
+				po[i] = pa[i] - pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorSubSimd256(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	fixed (od, ad, bd) {
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i + 4 <= n {
+				simd.F64x4.Load(pa + i).Sub(simd.F64x4.Load(pb + i)).Store(po + i)
+				i += 4
+			}
+			for i < n {
+				po[i] = pa[i] - pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorSubKernel(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	fixed (od, ad, bd) {
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			if HasSimd256() {
+				for i + 4 <= n {
+					simd.F64x4.Load(pa + i).Sub(simd.F64x4.Load(pb + i)).Store(po + i)
+					i += 4
+				}
+			} else if HasSimd128() {
+				for i + 2 <= n {
+					simd.F64x2.Load(pa + i).Sub(simd.F64x2.Load(pb + i)).Store(po + i)
+					i += 2
+				}
+			}
+			for i < n {
+				po[i] = pa[i] - pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorMulScalar(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	fixed (od, ad, bd) {
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i < n {
+				po[i] = pa[i] * pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorMulSimd128(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	fixed (od, ad, bd) {
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i + 2 <= n {
+				simd.F64x2.Load(pa + i).Mul(simd.F64x2.Load(pb + i)).Store(po + i)
+				i += 2
+			}
+			for i < n {
+				po[i] = pa[i] * pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorMulSimd256(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	fixed (od, ad, bd) {
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i + 4 <= n {
+				simd.F64x4.Load(pa + i).Mul(simd.F64x4.Load(pb + i)).Store(po + i)
+				i += 4
+			}
+			for i < n {
+				po[i] = pa[i] * pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorMulKernel(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	fixed (od, ad, bd) {
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			if HasSimd256() {
+				for i + 4 <= n {
+					simd.F64x4.Load(pa + i).Mul(simd.F64x4.Load(pb + i)).Store(po + i)
+					i += 4
+				}
+			} else if HasSimd128() {
+				for i + 2 <= n {
+					simd.F64x2.Load(pa + i).Mul(simd.F64x2.Load(pb + i)).Store(po + i)
+					i += 2
+				}
+			}
+			for i < n {
+				po[i] = pa[i] * pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorScaleScalar(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() { return }
+	fixed (od, ad) {
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			var i: I64 = 0
+			for i < n {
+				po[i] = pa[i] * factor
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorScaleSimd128(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() { return }
+	fixed (od, ad) {
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let vf = simd.F64x2.Splat(factor)
+			var i: I64 = 0
+			for i + 2 <= n {
+				simd.F64x2.Load(pa + i).Mul(vf).Store(po + i)
+				i += 2
+			}
+			for i < n {
+				po[i] = pa[i] * factor
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorScaleSimd256(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() { return }
+	fixed (od, ad) {
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let vf = simd.F64x4.Splat(factor)
+			var i: I64 = 0
+			for i + 4 <= n {
+				simd.F64x4.Load(pa + i).Mul(vf).Store(po + i)
+				i += 4
+			}
+			for i < n {
+				po[i] = pa[i] * factor
+				i += 1
+			}
+		}
+	}
+}

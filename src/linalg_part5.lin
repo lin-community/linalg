@@ -1,0 +1,525 @@
+import core.cpu
+import core.math
+import core.simd
+
+@NoGC
+fun LuFactorKernel(var ud: List[F64], var ld: List[F64], var perm: List[I64], n: I64) -> I64 {
+	if n <= 0 { return 1 }
+	let total = n * n
+	if total > ud.Len() || total > ld.Len() || n > perm.Len() { return 1 }
+	let use256 = HasSimd256()
+	let use128 = HasSimd128()
+	fixed (ud, ld, perm) {
+		unsafe {
+			let pu = ud.AsPtr()
+			let pl = ld.AsPtr()
+			let pp = perm.AsPtr()
+			var i: I64 = 0
+			for i < n {
+				pp[i] = i
+				i += 1
+			}
+			var pivotSign: I64 = 1
+			var k: I64 = 0
+			for k < n {
+				var pivotRow = k
+				let kRowBase = k * n
+				var maxPivot = math.Abs(pu[kRowBase + k])
+				var r = k + 1
+				for r < n {
+					let cand = math.Abs(pu[r * n + k])
+					if cand > maxPivot {
+						maxPivot = cand
+						pivotRow = r
+					}
+					r += 1
+				}
+				if pivotRow != k {
+					let pRowBase = pivotRow * n
+					let uK = pu + kRowBase
+					let uP = pu + pRowBase
+					var col: I64 = 0
+					for col < n {
+						let tmp = uK[col]
+						uK[col] = uP[col]
+						uP[col] = tmp
+						col += 1
+					}
+					let lK = pl + kRowBase
+					let lP = pl + pRowBase
+					var lCol: I64 = 0
+					for lCol < k {
+						let tmpL = lK[lCol]
+						lK[lCol] = lP[lCol]
+						lP[lCol] = tmpL
+						lCol += 1
+					}
+					let tmpP = pp[k]
+					pp[k] = pp[pivotRow]
+					pp[pivotRow] = tmpP
+					pivotSign = -pivotSign
+				}
+				pl[kRowBase + k] = 1.0
+				let pivotVal = pu[kRowBase + k]
+				if math.Abs(pivotVal) > 0.0 {
+					let invPivot = 1.0 / pivotVal
+					let rem = n - k - 1
+					let pKRest = pu + kRowBase + k + 1
+					var row = k + 1
+					for row < n {
+						let rowBase = row * n
+						let factor = pu[rowBase + k] * invPivot
+						pl[rowBase + k] = factor
+						pu[rowBase + k] = 0.0
+						if rem > 0 {
+							let negFactor = -factor
+							let pRowRest = pu + rowBase + k + 1
+							if use256 {
+								AxpySlicePtrSimd256(pRowRest, pKRest, rem, negFactor)
+							} else if use128 {
+								AxpySlicePtrSimd128(pRowRest, pKRest, rem, negFactor)
+							} else {
+								AxpySlicePtrScalar(pRowRest, pKRest, rem, negFactor)
+							}
+						}
+						row += 1
+					}
+				} else {
+					var row = k + 1
+					for row < n {
+						let rowBase = row * n
+						pl[rowBase + k] = 0.0
+						pu[rowBase + k] = 0.0
+						row += 1
+					}
+				}
+				k += 1
+			}
+			pivotSign
+		}
+	}
+}
+
+@NoGC
+fun LuDiagNonSingularKernel(ud: List[F64], n: I64, tol: F64) -> Bool {
+	if n <= 0 || n * n > ud.Len() { return false }
+	fixed (ud) {
+		unsafe {
+			let pu = ud.AsPtr()
+			var i: I64 = 0
+			for i < n {
+				if math.Abs(pu[i * n + i]) <= tol { return false }
+				i += 1
+			}
+			true
+		}
+	}
+}
+
+@NoGC
+fun LuSolveMatrixKernel(ld: List[F64], ud: List[F64], perm: List[I64], bd: List[F64], var od: List[F64], var scratch: List[F64], n: I64, nrhs: I64) {
+	if n <= 0 || nrhs <= 0 { return }
+	let nn = n * n
+	let nRhs = n * nrhs
+	if nn > ld.Len() || nn > ud.Len() || n > perm.Len() || nRhs > bd.Len() || nRhs > od.Len() || n > scratch.Len() {
+		return
+	}
+	fixed (ld, ud, perm, bd, od, scratch) {
+		unsafe {
+			let pl = ld.AsPtr()
+			let pu = ud.AsPtr()
+			let pp = perm.AsPtr()
+			let pb = bd.AsPtr()
+			let po = od.AsPtr()
+			let ps = scratch.AsPtr()
+			var col: I64 = 0
+			for col < nrhs {
+				var i: I64 = 0
+				for i < n {
+					let lRow = pl + i * n
+					let srcRow = pp[i]
+					var sum = pb[srcRow * nrhs + col]
+					var j: I64 = 0
+					for j < i {
+						sum -= lRow[j] * ps[j]
+						j += 1
+					}
+					ps[i] = sum
+					i += 1
+				}
+				var row = n - 1
+				for row >= 0 {
+					let uRow = pu + row * n
+					var sum = ps[row]
+					var j = row + 1
+					for j < n {
+						sum -= uRow[j] * ps[j]
+						j += 1
+					}
+					let val = sum / uRow[row]
+					ps[row] = val
+					po[row * nrhs + col] = val
+					row -= 1
+				}
+				col += 1
+			}
+		}
+	}
+}
+
+// ============================================================================
+// LU Decomposition with Partial Pivoting & Linear Solvers
+// ============================================================================
+
+/// Result of LU decomposition with partial pivoting (`P * A = L * U`).
+pub struct LuResult {
+	pub l: Matrix
+	pub u: Matrix
+	pub perm: List[I64]
+	pub pivotSign: I64
+}
+
+def LuResult {
+	/// Builds the explicit `n x n` row-permutation matrix `P` such that `P * A = L * U`.
+	pub fun PermutationMatrix(self) -> Matrix {
+		let n = self.perm.Len()
+		var p = Matrix.Zeros(n, n)
+		var i: I64 = 0
+		for i < n {
+			p.Set(i, self.perm[i], 1.0)
+			i += 1
+		}
+		p
+	}
+}
+
+fun ValidateSquareMatrix(a: Matrix, opName: String) -> I64 ! String {
+	if a.rows <= 0 || a.cols <= 0 {
+		return .Err("linalg: " + opName + " requires a non-empty matrix")
+	}
+	if a.rows != a.cols {
+		return .Err("linalg: " + opName + " requires a square matrix")
+	}
+	if a.data.Len() != a.rows * a.cols {
+		return .Err("linalg: " + opName + " encountered invalid matrix buffer length")
+	}
+	.Ok(a.rows)
+}
+
+/// Computes the LU decomposition with partial pivoting (`P * A = L * U`) of square matrix `a`.
+pub fun Lu(a: Matrix) -> LuResult ! String {
+	let n = try ValidateSquareMatrix(a, "Lu")
+	var u = a.Clone()
+	var l = Matrix.Zeros(n, n)
+	var perm = NewI64List(n)
+	let pivotSign = LuFactorKernel(var u.data, var l.data, var perm, n)
+	.Ok(LuResult{
+		l: l
+		u: u
+		perm: perm
+		pivotSign: pivotSign
+	})
+}
+
+fun EnsureNonSingularLu(lu: LuResult, scale: F64) -> Bool ! String {
+	if scale == 0.0 { return .Err("linalg: singular matrix") }
+	let tol = 1e-12 * scale
+	if !LuDiagNonSingularKernel(lu.u.data, lu.u.rows, tol) {
+		return .Err("linalg: singular matrix")
+	}
+	.Ok(true)
+}
+
+fun LuSolveSingle(lu: LuResult, b: Vector) -> Vector {
+	let n = lu.u.rows
+	var x = NewF64List(n)
+	var scratch = NewF64List(n)
+	LuSolveMatrixKernel(lu.l.data, lu.u.data, lu.perm, b.data, var x, var scratch, n, 1)
+	Vector{ data: x }
+}
+
+/// Computes the determinant `det(a)` of square matrix `a` via partial-pivoting LU decomposition.
+pub fun Det(a: Matrix) -> F64 ! String {
+	let n = try ValidateSquareMatrix(a, "Det")
+	let scale = a.FrobeniusNorm()
+	if scale == 0.0 { return .Ok(0.0) }
+	let lu = try Lu(a)
+	let tol = 1e-12 * scale
+	var prod = lu.pivotSign as F64
+	var i: I64 = 0
+	for i < n {
+		let diag = lu.u.Get(i, i)
+		if math.Abs(diag) <= tol { return .Ok(0.0) }
+		prod *= diag
+		i += 1
+	}
+	.Ok(prod)
+}
+
+/// Solves the square linear system `a * x = b` via partial-pivoting LU decomposition.
+pub fun Solve(a: Matrix, b: Vector) -> Vector ! String {
+	let n = try ValidateSquareMatrix(a, "Solve")
+	if b.Len() != n {
+		return .Err("linalg: right-hand side length mismatch in Solve")
+	}
+	let scale = a.FrobeniusNorm()
+	let lu = try Lu(a)
+	_ = try EnsureNonSingularLu(lu, scale)
+	.Ok(LuSolveSingle(lu, b))
+}
+
+/// Solves the multi-right-hand-side linear system `a * X = b` (`(n x n) * (n x k) = (n x k)`).
+pub fun SolveMatrix(a: Matrix, b: Matrix) -> Matrix ! String {
+	let n = try ValidateSquareMatrix(a, "SolveMatrix")
+	if b.rows != n || b.cols <= 0 {
+		return .Err("linalg: right-hand side shape mismatch in SolveMatrix")
+	}
+	if b.data.Len() != n * b.cols {
+		return .Err("linalg: right-hand side shape mismatch in SolveMatrix")
+	}
+	let scale = a.FrobeniusNorm()
+	let lu = try Lu(a)
+	_ = try EnsureNonSingularLu(lu, scale)
+
+	let nrhs = b.cols
+	var out = NewF64List(n * nrhs)
+	var scratch = NewF64List(n)
+	LuSolveMatrixKernel(lu.l.data, lu.u.data, lu.perm, b.data, var out, var scratch, n, nrhs)
+	.Ok(Matrix{ rows: n; cols: nrhs; data: out })
+}
+
+/// Computes the matrix inverse `a^-1` via partial-pivoting LU decomposition, returning an error if `a` is singular.
+pub fun Inverse(a: Matrix) -> Matrix ! String {
+	let n = try ValidateSquareMatrix(a, "Inverse")
+	SolveMatrix(a, Matrix.Eye(n))
+}
+
+/// Computes the Frobenius-norm condition number `||a||_F * ||a^-1||_F` of square matrix `a`.
+/// Returns an error for non-square, zero, or singular matrices.
+pub fun Cond(a: Matrix) -> F64 ! String {
+	let n = try ValidateSquareMatrix(a, "Cond")
+	_ = n
+	let normA = a.FrobeniusNorm()
+	if normA == 0.0 {
+		return .Err("linalg: condition number is infinite for zero matrix")
+	}
+	let inv = try Inverse(a)
+	.Ok(normA * inv.FrobeniusNorm())
+}
+
+// ============================================================================
+// Cholesky Decomposition (Symmetric Positive-Definite)
+// ============================================================================
+
+@NoGC
+fun CheckSymmetricKernel(ad: List[F64], n: I64, symTol: F64) -> Bool {
+	if n <= 0 || n * n > ad.Len() { return false }
+	fixed (ad) {
+		unsafe {
+			let pa = ad.AsPtr()
+			var r: I64 = 0
+			for r < n {
+				let rBase = r * n
+				var c = r + 1
+				for c < n {
+					if math.Abs(pa[rBase + c] - pa[c * n + r]) > symTol { return false }
+					c += 1
+				}
+				r += 1
+			}
+			true
+		}
+	}
+}
+
+@NoGC
+fun CholeskyKernel(ad: List[F64], var ld: List[F64], n: I64, pdTol: F64) -> Bool {
+	if n <= 0 || n * n > ad.Len() || n * n > ld.Len() { return false }
+	let use256 = HasSimd256()
+	let use128 = HasSimd128()
+	fixed (ad, ld) {
+		unsafe {
+			let pa = ad.AsPtr()
+			let pl = ld.AsPtr()
+			var i: I64 = 0
+			for i < n {
+				let iBase = i * n
+				let lI = pl + iBase
+				var j: I64 = 0
+				for j <= i {
+					let jBase = j * n
+					let lJ = pl + jBase
+					let sum = if j == 0 {
+						0.0
+					} else if use256 {
+						DotSlicePtrSimd256(lI, lJ, j)
+					} else if use128 {
+						DotSlicePtrSimd128(lI, lJ, j)
+					} else {
+						DotSlicePtrScalar(lI, lJ, j)
+					}
+					if i == j {
+						let diag = pa[iBase + i] - sum
+						if diag <= pdTol { return false }
+						lI[i] = SqrtAcc(diag)
+					} else {
+						let symVal = 0.5 * (pa[iBase + j] + pa[jBase + i])
+						lI[j] = (symVal - sum) / lJ[j]
+					}
+					j += 1
+				}
+				i += 1
+			}
+			true
+		}
+	}
+}
+
+/// Computes the lower-triangular Cholesky factor `L` of symmetric positive-definite matrix `a` (`a = L * L^T`).
+pub fun Cholesky(a: Matrix) -> Matrix ! String {
+	let n = try ValidateSquareMatrix(a, "Cholesky")
+	let scale = a.FrobeniusNorm()
+	if scale == 0.0 { return .Err("linalg: matrix is not positive definite") }
+	let symTol = 1e-10 * scale
+	if !CheckSymmetricKernel(a.data, n, symTol) {
+		return .Err("linalg: Cholesky requires a symmetric matrix")
+	}
+	let pdTol = 1e-13 * scale
+	var l = Matrix.Zeros(n, n)
+	if !CholeskyKernel(a.data, var l.data, n, pdTol) {
+		return .Err("linalg: matrix is not positive definite")
+	}
+	.Ok(l)
+}
+
+// ============================================================================
+// Householder QR Decomposition & Linear Least Squares
+// ============================================================================
+
+@NoGC
+fun QrFullKernel(var qd: List[F64], var rd: List[F64], var x: List[F64], m: I64, n: I64) {
+	if m <= 0 || n <= 0 || m < n { return }
+	if m * m > qd.Len() || m * n > rd.Len() || m > x.Len() { return }
+	let use256 = HasSimd256()
+	let use128 = HasSimd128()
+	fixed (qd, rd, x) {
+		unsafe {
+			let pq = qd.AsPtr()
+			let pr = rd.AsPtr()
+			let px = x.AsPtr()
+			var k: I64 = 0
+			for k < n {
+				let subLen = m - k
+				var i: I64 = 0
+				for i < subLen {
+					px[i] = pr[(k + i) * n + k]
+					i += 1
+				}
+				let normX = ScaledL2NormPtr(px, subLen)
+				if normX > 0.0 {
+					let sign = if px[0] >= 0.0 { 1.0 } else { -1.0 }
+					px[0] = px[0] + sign * normX
+					let normV = ScaledL2NormPtr(px, subLen)
+					if normV > 0.0 {
+						let invNormV = 1.0 / normV
+						var vi: I64 = 0
+						for vi < subLen {
+							px[vi] = px[vi] * invNormV
+							vi += 1
+						}
+
+						var col = k
+						for col < n {
+							var dot = 0.0
+							var rowOff: I64 = 0
+							for rowOff < subLen {
+								dot += px[rowOff] * pr[(k + rowOff) * n + col]
+								rowOff += 1
+							}
+							let twoDot = 2.0 * dot
+							rowOff = 0
+							for rowOff < subLen {
+								let idx = (k + rowOff) * n + col
+								pr[idx] = pr[idx] - twoDot * px[rowOff]
+								rowOff += 1
+							}
+							col += 1
+						}
+
+						var subRow = k + 1
+						for subRow < m {
+							pr[subRow * n + k] = 0.0
+							subRow += 1
+						}
+
+						var qRow: I64 = 0
+						for qRow < m {
+							let qPtr = pq + qRow * m + k
+							let dot = if use256 {
+								DotSlicePtrSimd256(qPtr, px, subLen)
+							} else if use128 {
+								DotSlicePtrSimd128(qPtr, px, subLen)
+							} else {
+								DotSlicePtrScalar(qPtr, px, subLen)
+							}
+							let negTwoDot = -2.0 * dot
+							if use256 {
+								AxpySlicePtrSimd256(qPtr, px, subLen, negTwoDot)
+							} else if use128 {
+								AxpySlicePtrSimd128(qPtr, px, subLen, negTwoDot)
+							} else {
+								AxpySlicePtrScalar(qPtr, px, subLen, negTwoDot)
+							}
+							qRow += 1
+						}
+					}
+				}
+
+				if pr[k * n + k] < 0.0 {
+					let rK = pr + k * n
+					var col = k
+					for col < n {
+						rK[col] = -rK[col]
+						col += 1
+					}
+					var qRow: I64 = 0
+					for qRow < m {
+						let idx = qRow * m + k
+						pq[idx] = -pq[idx]
+						qRow += 1
+					}
+				}
+				k += 1
+			}
+		}
+	}
+}
+
+/// Computes the full Householder QR decomposition `(Q_full, R_full)` (`Q_full`: `m x m`, `R_full`: `m x n`) for `m >= n`.
+pub fun QrFull(a: Matrix) -> struct(Matrix, Matrix) ! String {
+	if a.rows <= 0 || a.cols <= 0 {
+		return .Err("linalg: Qr requires a non-empty matrix")
+	}
+	if a.data.Len() != a.rows * a.cols {
+		return .Err("linalg: invalid matrix buffer length in Qr")
+	}
+	let m = a.rows
+	let n = a.cols
+	if m < n { return .Err("linalg: Qr requires rows >= cols (m >= n)") }
+
+	var q = Matrix.Eye(m)
+	var rMat = a.Clone()
+	var x = NewF64List(m)
+	QrFullKernel(var q.data, var rMat.data, var x, m, n)
+	.Ok(.(q, rMat))
+}
+
+/// Compact in-place Householder QR factors (`m x n` packed storage).
+struct HouseholderQrFactors {
+	/// Packed matrix: upper triangle holds `R`; column `k` rows `k+1..m-1` hold the tail of reflector `k`.
+	r: Matrix
+	/// First entry `v[0]` of each normalized reflector; `0.0` means no reflector was applied for that column.
+	v0: List[F64]
+	/// Whether the diagonal entry of column `k` was negated to keep `R[k, k] >= 0`.
+	neg: List[Bool]
+}

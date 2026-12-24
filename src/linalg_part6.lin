@@ -1,0 +1,537 @@
+import core.cpu
+import core.math
+import core.simd
+
+/// Factors `a` (`m x n`, `m >= n`) in place with Householder reflectors.
+/// When `applyRhs` is true, the same left transformations (including canonical diagonal sign flips)
+/// are applied to `rhs`, so its first `n` entries become `Q^T * b` for the thin Q.
+/// Reflectors are only packed into the lower triangle when `keepReflectors` is true.
+@NoGC
+fun FactorHouseholderQrKernel(var rd: List[F64], var rhs: List[F64], var v0: List[F64], var neg: List[Bool], var x: List[F64], m: I64, n: I64, applyRhs: Bool, keepReflectors: Bool) {
+	if m <= 0 || n <= 0 || m < n || m * n > rd.Len() || m > x.Len() { return }
+	if applyRhs && m > rhs.Len() { return }
+	if keepReflectors && (n > v0.Len() || n > neg.Len()) { return }
+	let use256 = HasSimd256()
+	let use128 = HasSimd128()
+	fixed (rd, rhs, v0, neg, x) {
+		unsafe {
+			let pr = rd.AsPtr()
+			let pRhs = rhs.AsPtr()
+			let pv0 = v0.AsPtr()
+			let pNeg = neg.AsPtr()
+			let px = x.AsPtr()
+			var k: I64 = 0
+			for k < n {
+				let subLen = m - k
+				var i: I64 = 0
+				for i < subLen {
+					px[i] = pr[(k + i) * n + k]
+					i += 1
+				}
+
+				let normX = ScaledL2NormPtr(px, subLen)
+				if normX > 0.0 {
+					let sign = if px[0] >= 0.0 { 1.0 } else { -1.0 }
+					px[0] = px[0] + sign * normX
+					let normV = ScaledL2NormPtr(px, subLen)
+					if normV > 0.0 {
+						let invNormV = 1.0 / normV
+						var vi: I64 = 0
+						for vi < subLen {
+							px[vi] = px[vi] * invNormV
+							vi += 1
+						}
+
+						var col = k
+						for col < n {
+							var dot = 0.0
+							var rowOff: I64 = 0
+							for rowOff < subLen {
+								dot += px[rowOff] * pr[(k + rowOff) * n + col]
+								rowOff += 1
+							}
+							let twoDot = 2.0 * dot
+							rowOff = 0
+							for rowOff < subLen {
+								let idx = (k + rowOff) * n + col
+								pr[idx] = pr[idx] - twoDot * px[rowOff]
+								rowOff += 1
+							}
+							col += 1
+						}
+
+						if applyRhs {
+							let rhsPtr = pRhs + k
+							let dot = if use256 {
+								DotSlicePtrSimd256(px, rhsPtr, subLen)
+							} else if use128 {
+								DotSlicePtrSimd128(px, rhsPtr, subLen)
+							} else {
+								DotSlicePtrScalar(px, rhsPtr, subLen)
+							}
+							let negTwoDot = -2.0 * dot
+							if use256 {
+								AxpySlicePtrSimd256(rhsPtr, px, subLen, negTwoDot)
+							} else if use128 {
+								AxpySlicePtrSimd128(rhsPtr, px, subLen, negTwoDot)
+							} else {
+								AxpySlicePtrScalar(rhsPtr, px, subLen, negTwoDot)
+							}
+						}
+
+						if keepReflectors {
+							pv0[k] = px[0]
+							var tail: I64 = 1
+							for tail < subLen {
+								pr[(k + tail) * n + k] = px[tail]
+								tail += 1
+							}
+						}
+					} else if keepReflectors {
+						pv0[k] = 0.0
+					}
+				} else if keepReflectors {
+					pv0[k] = 0.0
+				}
+
+				let diagIdx = k * n + k
+				var flipped = false
+				if pr[diagIdx] < 0.0 {
+					flipped = true
+					let rK = pr + k * n
+					var col = k
+					for col < n {
+						rK[col] = -rK[col]
+						col += 1
+					}
+					if applyRhs {
+						pRhs[k] = -pRhs[k]
+					}
+				}
+				if keepReflectors {
+					pNeg[k] = flipped
+				}
+				k += 1
+			}
+		}
+	}
+}
+
+fun FactorHouseholderQr(a: Matrix, var rhs: List[F64], applyRhs: Bool, keepReflectors: Bool) -> HouseholderQrFactors ! String {
+	if a.data.Len() != a.rows * a.cols {
+		return .Err("linalg: invalid matrix buffer length in Qr")
+	}
+	let m = a.rows
+	let n = a.cols
+	var r = a.Clone()
+	var v0: List[F64] = []
+	var neg: List[Bool] = []
+	if keepReflectors {
+		v0 = NewF64List(n)
+		neg = NewBoolList(n)
+	}
+	var x = NewF64List(m)
+	FactorHouseholderQrKernel(var r.data, var rhs, var v0, var neg, var x, m, n, applyRhs, keepReflectors)
+	.Ok(HouseholderQrFactors{ r: r; v0: v0; neg: neg })
+}
+
+@NoGC
+fun ThinRKernel(rd: List[F64], var rData: List[F64], n: I64) {
+	if n <= 0 || n * n > rd.Len() || n * n > rData.Len() { return }
+	fixed (rd, rData) {
+		unsafe {
+			let pr = rd.AsPtr()
+			let po = rData.AsPtr()
+			var i: I64 = 0
+			for i < n {
+				let rowBase = i * n
+				var j: I64 = 0
+				for j < n {
+					po[rowBase + j] = if j >= i { pr[rowBase + j] } else { 0.0 }
+					j += 1
+				}
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun ThinQInitKernel(var qData: List[F64], m: I64, n: I64) {
+	if m <= 0 || n <= 0 || m * n > qData.Len() { return }
+	fixed (qData) {
+		unsafe {
+			let pq = qData.AsPtr()
+			var i: I64 = 0
+			for i < m {
+				let rowBase = i * n
+				var j: I64 = 0
+				for j < n {
+					pq[rowBase + j] = if i == j { 1.0 } else { 0.0 }
+					j += 1
+				}
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun ThinQApplyKernel(var qData: List[F64], rd: List[F64], v0: List[F64], neg: List[Bool], m: I64, n: I64) {
+	if m <= 0 || n <= 0 || m < n || m * n > qData.Len() || m * n > rd.Len() || n > v0.Len() || n > neg.Len() {
+		return
+	}
+	fixed (qData, rd, v0, neg) {
+		unsafe {
+			let pq = qData.AsPtr()
+			let pr = rd.AsPtr()
+			let pv0 = v0.AsPtr()
+			let pNeg = neg.AsPtr()
+			var k = n - 1
+			for k >= 0 {
+				if pNeg[k] {
+					let qK = pq + k * n
+					var j: I64 = 0
+					for j < n {
+						qK[j] = -qK[j]
+						j += 1
+					}
+				}
+				let vk0 = pv0[k]
+				if vk0 != 0.0 {
+					let subLen = m - k
+					var col: I64 = 0
+					for col < n {
+						var dot = vk0 * pq[k * n + col]
+						var t: I64 = 1
+						for t < subLen {
+							dot += pr[(k + t) * n + k] * pq[(k + t) * n + col]
+							t += 1
+						}
+						let twoDot = 2.0 * dot
+						let kIdx = k * n + col
+						pq[kIdx] = pq[kIdx] - twoDot * vk0
+						t = 1
+						for t < subLen {
+							let idx = (k + t) * n + col
+							pq[idx] = pq[idx] - twoDot * pr[(k + t) * n + k]
+							t += 1
+						}
+						col += 1
+					}
+				}
+				k -= 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun BackSubUpperKernel(rd: List[F64], b: List[F64], var out: List[F64], n: I64) {
+	if n <= 0 || n * n > rd.Len() || n > b.Len() || n > out.Len() { return }
+	fixed (rd, b, out) {
+		unsafe {
+			let pr = rd.AsPtr()
+			let pb = b.AsPtr()
+			let po = out.AsPtr()
+			var row = n - 1
+			for row >= 0 {
+				let rRow = pr + row * n
+				var sum = pb[row]
+				var col = row + 1
+				for col < n {
+					sum -= rRow[col] * po[col]
+					col += 1
+				}
+				po[row] = sum / rRow[row]
+				row -= 1
+			}
+		}
+	}
+}
+
+/// Computes the thin (reduced) Householder QR decomposition `(Q, R)` (`Q`: `m x n` with `Q^T * Q = I_n`, `R`: `n x n` upper-triangular) for `m >= n`.
+pub fun Qr(a: Matrix) -> struct(Matrix, Matrix) ! String {
+	if a.rows <= 0 || a.cols <= 0 {
+		return .Err("linalg: Qr requires a non-empty matrix")
+	}
+	if a.data.Len() != a.rows * a.cols {
+		return .Err("linalg: invalid matrix buffer length in Qr")
+	}
+	let m = a.rows
+	let n = a.cols
+	if m < n { return .Err("linalg: Qr requires rows >= cols (m >= n)") }
+
+	var noRhs: List[F64] = []
+	let factors = try FactorHouseholderQr(a, var noRhs, false, true)
+	let rd = factors.r.data
+
+	// Thin R: upper triangle of the packed factor (`n x n`).
+	var rData = NewUninitF64List(n * n)
+	ThinRKernel(rd, var rData, n)
+	let rThin = Matrix{ rows: n; cols: n; data: rData }
+
+	// Thin Q: first n columns of H_0 * S_0 * ... * H_{n-1} * S_{n-1} applied to I_m.
+	// Evaluate right-to-left on the m x n identity slice so no m x m dense Q is ever formed.
+	var qData = NewUninitF64List(m * n)
+	ThinQInitKernel(var qData, m, n)
+	ThinQApplyKernel(var qData, rd, factors.v0, factors.neg, m, n)
+	let qThin = Matrix{ rows: m; cols: n; data: qData }
+	.Ok(.(qThin, rThin))
+}
+
+/// Solves the overdetermined or square linear least-squares problem `min_x ||a * x - b||_2` (`m >= n`) via Householder QR.
+pub fun LstSq(a: Matrix, b: Vector) -> Vector ! String {
+	if a.rows <= 0 || a.cols <= 0 {
+		return .Err("linalg: LstSq requires a non-empty matrix")
+	}
+	if a.rows < a.cols {
+		return .Err("linalg: LstSq requires rows >= cols (m >= n)")
+	}
+	if b.Len() != a.rows {
+		return .Err("linalg: right-hand side length mismatch in LstSq")
+	}
+	let scale = a.FrobeniusNorm()
+	if scale == 0.0 { return .Err("linalg: rank-deficient zero matrix in LstSq") }
+
+	let m = a.rows
+	let n = a.cols
+	var rhs: List[F64] = List[F64].WithCapacity(m)
+	rhs.AppendSlice(b.data[0..m])
+
+	// Apply the Householder reflectors and diagonal sign flips directly to b: first n entries become Q^T * b.
+	let factors = try FactorHouseholderQr(a, var rhs, true, false)
+	let rd = factors.r.data
+	let tol = 1e-12 * scale
+
+	if !LuDiagNonSingularKernel(rd, n, tol) {
+		return .Err("linalg: rank-deficient matrix in LstSq")
+	}
+	var xData = NewF64List(n)
+	BackSubUpperKernel(rd, rhs, var xData, n)
+	.Ok(Vector{ data: xData })
+}
+
+// ============================================================================
+// Symmetric Eigenvalue & Eigenvector Solver (Cyclic Jacobi Rotations)
+// ============================================================================
+
+@NoGC
+fun InitSymAvgKernel(ad: List[F64], var dd: List[F64], n: I64) {
+	if n <= 0 || n * n > ad.Len() || n * n > dd.Len() { return }
+	fixed (ad, dd) {
+		unsafe {
+			let pa = ad.AsPtr()
+			let pd = dd.AsPtr()
+			var r: I64 = 0
+			for r < n {
+				let rBase = r * n
+				pd[rBase + r] = pa[rBase + r]
+				var c = r + 1
+				for c < n {
+					let avg = 0.5 * (pa[rBase + c] + pa[c * n + r])
+					pd[rBase + c] = avg
+					pd[c * n + r] = avg
+					c += 1
+				}
+				r += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun JacobiSweepsKernel(var d: List[F64], var v: List[F64], n: I64, maxIter: I64, effTol: F64) -> Bool {
+	if n <= 0 || n * n > d.Len() || n * n > v.Len() { return false }
+	fixed (d, v) {
+		unsafe {
+			let pd = d.AsPtr()
+			let pv = v.AsPtr()
+			var sweep: I64 = 0
+			for sweep < maxIter {
+				var maxOff = 0.0
+				var pCheck: I64 = 0
+				for pCheck < n - 1 {
+					let rowBase = pCheck * n
+					var qCheck = pCheck + 1
+					for qCheck < n {
+						let off = math.Abs(pd[rowBase + qCheck])
+						if off > maxOff {
+							maxOff = off
+						}
+						qCheck += 1
+					}
+					pCheck += 1
+				}
+				if maxOff <= effTol { return true }
+
+				var p: I64 = 0
+				for p < n - 1 {
+					let pRow = p * n
+					var q = p + 1
+					for q < n {
+						let apq = pd[pRow + q]
+						if math.Abs(apq) > 0.0 {
+							let app = pd[pRow + p]
+							let qRow = q * n
+							let aqq = pd[qRow + q]
+							let tau = (aqq - app) / (2.0 * apq)
+							let root = Hypot(1.0, tau)
+							let t = if tau >= 0.0 { 1.0 / (tau + root) } else { -1.0 / (-tau + root) }
+							let c = 1.0 / Hypot(1.0, t)
+							let s = t * c
+
+							pd[pRow + p] = app - t * apq
+							pd[qRow + q] = aqq + t * apq
+							pd[pRow + q] = 0.0
+							pd[qRow + p] = 0.0
+
+							var k: I64 = 0
+							for k < n {
+								if k != p && k != q {
+									let kRow = k * n
+									let dkp = pd[kRow + p]
+									let dkq = pd[kRow + q]
+									let newP = c * dkp - s * dkq
+									let newQ = s * dkp + c * dkq
+									pd[kRow + p] = newP
+									pd[pRow + k] = newP
+									pd[kRow + q] = newQ
+									pd[qRow + k] = newQ
+								}
+								k += 1
+							}
+
+							var row: I64 = 0
+							for row < n {
+								let rBase = row * n
+								let vrp = pv[rBase + p]
+								let vrq = pv[rBase + q]
+								pv[rBase + p] = c * vrp - s * vrq
+								pv[rBase + q] = s * vrp + c * vrq
+								row += 1
+							}
+						}
+						q += 1
+					}
+					p += 1
+				}
+				sweep += 1
+			}
+
+			var maxOff = 0.0
+			var pCheck: I64 = 0
+			for pCheck < n - 1 {
+				let rowBase = pCheck * n
+				var qCheck = pCheck + 1
+				for qCheck < n {
+					let off = math.Abs(pd[rowBase + qCheck])
+					if off > maxOff {
+						maxOff = off
+					}
+					qCheck += 1
+				}
+				pCheck += 1
+			}
+			maxOff <= effTol
+		}
+	}
+}
+
+/// Computes sorted ascending eigenvalues and corresponding orthonormal eigenvectors (`A * V = V * Diag(lambda)`)
+/// of real symmetric matrix `a` using cyclic Jacobi rotations.
+pub fun EigenSymmetric(a: Matrix, maxIter: I64, tol: F64) -> struct(Vector, Matrix) ! String {
+	let n = try ValidateSquareMatrix(a, "EigenSymmetric")
+	if maxIter <= 0 { return .Err("linalg: EigenSymmetric requires maxIter > 0") }
+	let scale = a.FrobeniusNorm()
+	let symTol = if scale > 0.0 { 1e-10 * scale } else { 1e-12 }
+	var r: I64 = 0
+	for r < n {
+		var c = r + 1
+		for c < n {
+			if math.Abs(a.Get(r, c) - a.Get(c, r)) > symTol {
+				return .Err("linalg: EigenSymmetric requires a symmetric matrix")
+			}
+			c += 1
+		}
+		r += 1
+	}
+
+	let effTol = if tol > 0.0 { tol } else { 1e-12 * scale }
+	if scale == 0.0 { return .Ok(.(Vector.Zeros(n), Matrix.Eye(n))) }
+	var dData = NewF64List(n * n)
+	InitSymAvgKernel(a.data, var dData, n)
+	var d = Matrix{ rows: n; cols: n; data: dData }
+	var v = Matrix.Eye(n)
+
+	if n == 1 { return .Ok(.(Vector{ data: [d.Get(0, 0)] }, v)) }
+
+	if !JacobiSweepsKernel(var dData, var v.data, n, maxIter, effTol) {
+		return .Err("linalg: EigenSymmetric failed to converge within maxIter")
+	}
+
+	// Extract eigenvalues and sort ascending while permuting eigenvector columns
+	var evals: List[F64] = []
+	var idx: I64 = 0
+	for idx < n {
+		evals.Push(d.Get(idx, idx))
+		idx += 1
+	}
+
+	var i: I64 = 0
+	for i < n - 1 {
+		var minIdx = i
+		var j = i + 1
+		for j < n {
+			if evals[j] < evals[minIdx] {
+				minIdx = j
+			}
+			j += 1
+		}
+		if minIdx != i {
+			evals.Swap(i, minIdx)
+			var row: I64 = 0
+			for row < n {
+				let tmp = v.Get(row, i)
+				v.Set(row, i, v.Get(row, minIdx))
+				v.Set(row, minIdx, tmp)
+				row += 1
+			}
+		}
+		i += 1
+	}
+
+	// Re-normalize each eigenvector column and fix canonical sign (largest-magnitude entry >= 0)
+	var col: I64 = 0
+	for col < n {
+		let colVec = v.Col(col)
+		let norm = colVec.NormL2()
+		if norm > 0.0 {
+			var maxIdx: I64 = 0
+			var maxAbs = math.Abs(colVec.data[0])
+			var rIdx: I64 = 1
+			for rIdx < n {
+				let aVal = math.Abs(colVec.data[rIdx])
+				if aVal > maxAbs {
+					maxAbs = aVal
+					maxIdx = rIdx
+				}
+				rIdx += 1
+			}
+			let sign = if colVec.data[maxIdx] < 0.0 { -1.0 } else { 1.0 }
+			let inv = sign / norm
+			rIdx = 0
+			for rIdx < n {
+				v.Set(rIdx, col, colVec.data[rIdx] * inv)
+				rIdx += 1
+			}
+		}
+		col += 1
+	}
+
+	.Ok(.(Vector{ data: evals }, v))
+}
+
+// ============================================================================
+// N-Dimensional Tensor & AI/ML Helpers
+// ============================================================================

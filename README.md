@@ -13,6 +13,7 @@ Pure-Lin dense `Vector`, `Matrix`, and N-dimensional `Tensor` linear algebra lib
   - **Cholesky Decomposition**: `Cholesky` (`A = L * L^T`) for symmetric positive-definite matrices, rejecting asymmetric or non-SPD inputs.
   - **Householder QR & Linear Least Squares**: `Qr` (thin `Q^T * Q = I`), `QrFull`, and `LstSq` (`min ||A x - b||_2`).
   - **Symmetric Eigensolver**: `EigenSymmetric` via cyclic Jacobi rotations returning sorted ascending eigenvalues and orthonormal eigenvectors (`A * V = V * Diag(lambda)`).
+- **Structured Errors (`0.3.0`)**: All fallible public APIs return `! LinalgError` (`LinalgErrorKind` + `message`, implementing `Eq` and `ToString`) instead of bare `! String`.
 - **N-Dimensional `Tensor` & AI/ML Helpers**: `Zeros`, `Ones`, `FromData`, `Ndim`, `Numel`, `Reshape` (including `-1` dimension inference), `Get`, `Set`, NumPy-style broadcasting (`BroadcastAdd`, `BroadcastMul`), axis reductions (`SumAxis`, `MeanAxis`), `Softmax`, and `ReLU`.
 
 ## Performance
@@ -23,7 +24,7 @@ Hot numeric inner kernels (`Dot`, `Axpy`, `MatMul`, `MatVec`, `Transpose`, `LU`,
 
 ```toml
 [dependencies]
-"lin-community/linalg" = "0.2.1"
+"lin-community/linalg" = "0.3.0"
 ```
 
 ```bash

@@ -290,14 +290,20 @@ def Matrix {
 	}
 
 	/// Constructs a `Matrix` from a rectangular list of row lists.
-	pub fun FromRows(rows: List[List[F64]]) -> Matrix ! String {
+	pub fun FromRows(rows: List[List[F64]]) -> Matrix ! LinalgError {
 		let r = rows.Len()
-		if r == 0 { return .Err("linalg: FromRows requires at least one row") }
+		if r == 0 {
+			return .Err(LinalgError.New(.InvalidInput, "linalg: FromRows requires at least one row"))
+		}
 		let c = rows[0].Len()
-		if c == 0 { return .Err("linalg: FromRows requires at least one column") }
+		if c == 0 {
+			return .Err(LinalgError.New(.InvalidInput, "linalg: FromRows requires at least one column"))
+		}
 		var i: I64 = 0
 		for i < r {
-			if rows[i].Len() != c { return .Err("linalg: ragged row lengths in FromRows") }
+			if rows[i].Len() != c {
+				return .Err(LinalgError.New(.ShapeMismatch, "linalg: ragged row lengths in FromRows"))
+			}
 			i += 1
 		}
 		var out = List[F64].WithCapacity(r * c)
@@ -310,12 +316,12 @@ def Matrix {
 	}
 
 	/// Constructs an `r x c` matrix from flat row-major `values`.
-	pub fun FromFlat(r: I64, c: I64, values: List[F64]) -> Matrix ! String {
+	pub fun FromFlat(r: I64, c: I64, values: List[F64]) -> Matrix ! LinalgError {
 		if r <= 0 || c <= 0 {
-			return .Err("linalg: Matrix dimensions must be positive")
+			return .Err(LinalgError.New(.InvalidInput, "linalg: Matrix dimensions must be positive"))
 		}
 		if values.Len() != r * c {
-			return .Err("linalg: flat data length does not match rows * cols")
+			return .Err(LinalgError.New(.ShapeMismatch, "linalg: flat data length does not match rows * cols"))
 		}
 		var out = List[F64].WithCapacity(values.Len())
 		out.AppendAll(values)
@@ -411,9 +417,9 @@ def Matrix {
 	}
 
 	/// Elementwise matrix addition `self + other`.
-	pub fun Add(self, other: Matrix) -> Matrix ! String {
+	pub fun Add(self, other: Matrix) -> Matrix ! LinalgError {
 		if self.rows != other.rows || self.cols != other.cols {
-			return .Err("linalg: matrix shape mismatch in Add")
+			return .Err(LinalgError.New(.ShapeMismatch, "linalg: matrix shape mismatch in Add"))
 		}
 		let n = self.data.Len()
 		if n <= 0 { return .Ok(Matrix{ rows: self.rows; cols: self.cols; data: [] }) }
@@ -423,9 +429,9 @@ def Matrix {
 	}
 
 	/// Elementwise matrix subtraction `self - other`.
-	pub fun Sub(self, other: Matrix) -> Matrix ! String {
+	pub fun Sub(self, other: Matrix) -> Matrix ! LinalgError {
 		if self.rows != other.rows || self.cols != other.cols {
-			return .Err("linalg: matrix shape mismatch in Sub")
+			return .Err(LinalgError.New(.ShapeMismatch, "linalg: matrix shape mismatch in Sub"))
 		}
 		let n = self.data.Len()
 		if n <= 0 { return .Ok(Matrix{ rows: self.rows; cols: self.cols; data: [] }) }
@@ -444,9 +450,9 @@ def Matrix {
 	}
 
 	/// Elementwise (Hadamard) product `self * other`.
-	pub fun Hadamard(self, other: Matrix) -> Matrix ! String {
+	pub fun Hadamard(self, other: Matrix) -> Matrix ! LinalgError {
 		if self.rows != other.rows || self.cols != other.cols {
-			return .Err("linalg: matrix shape mismatch in Hadamard")
+			return .Err(LinalgError.New(.ShapeMismatch, "linalg: matrix shape mismatch in Hadamard"))
 		}
 		let n = self.data.Len()
 		if n <= 0 { return .Ok(Matrix{ rows: self.rows; cols: self.cols; data: [] }) }
@@ -456,12 +462,12 @@ def Matrix {
 	}
 
 	/// Matrix-matrix product `self * other`.
-	pub fun MatMul(self, other: Matrix) -> Matrix ! String {
+	pub fun MatMul(self, other: Matrix) -> Matrix ! LinalgError {
 		MatMul(self, other)
 	}
 
 	/// Matrix-vector product `self * x`.
-	pub fun MatVec(self, x: Vector) -> Vector ! String {
+	pub fun MatVec(self, x: Vector) -> Vector ! LinalgError {
 		MatVec(self, x)
 	}
 
@@ -476,12 +482,12 @@ def Matrix {
 }
 
 /// Computes the matrix-matrix product `a * b` (`(m x k) * (k x n) -> m x n`).
-pub fun MatMul(a: Matrix, b: Matrix) -> Matrix ! String {
+pub fun MatMul(a: Matrix, b: Matrix) -> Matrix ! LinalgError {
 	if a.rows <= 0 || a.cols <= 0 || b.rows <= 0 || b.cols <= 0 {
-		return .Err("linalg: MatMul requires non-empty matrices")
+		return .Err(LinalgError.New(.InvalidInput, "linalg: MatMul requires non-empty matrices"))
 	}
 	if a.cols != b.rows {
-		return .Err("linalg: inner dimension mismatch in MatMul")
+		return .Err(LinalgError.New(.ShapeMismatch, "linalg: inner dimension mismatch in MatMul"))
 	}
 	let m = a.rows
 	let kDim = a.cols
@@ -492,11 +498,13 @@ pub fun MatMul(a: Matrix, b: Matrix) -> Matrix ! String {
 }
 
 /// Computes the matrix-vector product `a * x` (`(m x n) * n -> m`).
-pub fun MatVec(a: Matrix, x: Vector) -> Vector ! String {
+pub fun MatVec(a: Matrix, x: Vector) -> Vector ! LinalgError {
 	if a.rows <= 0 || a.cols <= 0 {
-		return .Err("linalg: MatVec requires a non-empty matrix")
+		return .Err(LinalgError.New(.InvalidInput, "linalg: MatVec requires a non-empty matrix"))
 	}
-	if a.cols != x.Len() { return .Err("linalg: dimension mismatch in MatVec") }
+	if a.cols != x.Len() {
+		return .Err(LinalgError.New(.ShapeMismatch, "linalg: dimension mismatch in MatVec"))
+	}
 	let m = a.rows
 	var out = NewUninitF64List(m)
 	MatVecKernel(a.data, x.data, var out, m, a.cols)

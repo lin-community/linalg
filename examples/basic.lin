@@ -6,7 +6,7 @@ pub fun Main() -> I64 {
 	match a.Dot(b) {
 		.Ok(d) => Println("dot=" + d.ToString())
 		.Err(e) => {
-			Println("error: " + e)
+			Println("error: " + e.ToString())
 			return 1
 		}
 	}

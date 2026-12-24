@@ -1,0 +1,84 @@
+//! Structured error types returned by fallible `linalg` operations.
+
+/// Classification of errors produced by dense vector, matrix, decomposition, and tensor operations.
+pub enum LinalgErrorKind {
+	InvalidInput
+	ShapeMismatch
+	Singular
+	NotPositiveDefinite
+	NotSymmetric
+	Convergence
+}
+
+def LinalgErrorKind: Eq {
+	/// Returns `true` when both error kinds are identical.
+	pub fun Eq(self, other: LinalgErrorKind) -> Bool {
+		match self {
+			.InvalidInput => match other {
+				.InvalidInput => true
+				_ => false
+			}
+			.ShapeMismatch => match other {
+				.ShapeMismatch => true
+				_ => false
+			}
+			.Singular => match other {
+				.Singular => true
+				_ => false
+			}
+			.NotPositiveDefinite => match other {
+				.NotPositiveDefinite => true
+				_ => false
+			}
+			.NotSymmetric => match other {
+				.NotSymmetric => true
+				_ => false
+			}
+			.Convergence => match other {
+				.Convergence => true
+				_ => false
+			}
+		}
+	}
+}
+
+def LinalgErrorKind: ToString {
+	/// Returns a stable lowercase label for this error kind.
+	pub fun ToString(self) -> String {
+		match self {
+			.InvalidInput => "invalid_input"
+			.ShapeMismatch => "shape_mismatch"
+			.Singular => "singular"
+			.NotPositiveDefinite => "not_positive_definite"
+			.NotSymmetric => "not_symmetric"
+			.Convergence => "convergence"
+		}
+	}
+}
+
+/// Structured error returned by all fallible functions in `linalg`.
+pub struct LinalgError {
+	pub kind: LinalgErrorKind
+	pub message: String
+}
+
+def LinalgError {
+	/// Creates a new `LinalgError` with the given classification and diagnostic message.
+	pub fun New(kind: LinalgErrorKind, message: String) -> LinalgError {
+		LinalgError{ kind: kind; message: message }
+	}
+}
+
+def LinalgError: Eq {
+	/// Returns `true` when both error kind and message are identical.
+	pub fun Eq(self, other: LinalgError) -> Bool {
+		self.kind == other.kind && self.message == other.message
+	}
+}
+
+def LinalgError: ToString {
+	/// Formats this error as `kind: message`.
+	pub fun ToString(self) -> String {
+		self.kind.ToString() + ": " + self.message
+	}
+}

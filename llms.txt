@@ -14,27 +14,34 @@
 - **Machine-Readable CLI**: `lin check --format json`, `lin build --format json`, `lin test --format json`, `lin inspect --format json`, `lin targets --format json`, `lin doc --format llms`, `lin mcp`.
 
 ## Module `src`
-Pure-Lin dense Vector, Matrix, and N-dimensional Tensor linear algebra library.
+Structured error types returned by fallible `linalg` operations.
+- `pub enum LinalgErrorKind { InvalidInput ShapeMismatch Singular NotPositiveDefinite NotSymmetric Convergence }` — Classification of errors produced by dense vector, matrix, decomposition, and tensor operations.
+- `pub fun LinalgErrorKind.Eq(self, other: LinalgErrorKind) -> Bool` — Returns `true` when both error kinds are identical.
+- `pub fun LinalgErrorKind.ToString(self) -> String` — Returns a stable lowercase label for this error kind.
+- `pub struct LinalgError { pub kind: LinalgErrorKind pub message: String }` — Structured error returned by all fallible functions in `linalg`.
+- `pub fun LinalgError.New(kind: LinalgErrorKind, message: String) -> LinalgError` — Creates a new `LinalgError` with the given classification and diagnostic message.
+- `pub fun LinalgError.Eq(self, other: LinalgError) -> Bool` — Returns `true` when both error kind and message are identical.
+- `pub fun LinalgError.ToString(self) -> String` — Formats this error as `kind: message`.
 - `pub fun SqrtAcc(x: F64) -> F64` — Computes `sqrt(x)` with full IEEE-754 double precision across the entire `F64` exponent range.
 - `pub fun Hypot(a: F64, b: F64) -> F64` — Computes `sqrt(a^2 + b^2)` without intermediate overflow or underflow.
 - `pub struct LuResult { pub l: Matrix pub u: Matrix pub perm: List[I64] pub pivotSign: I64 }` — Result of LU decomposition with partial pivoting (`P * A = L * U`).
 - `pub fun LuResult.PermutationMatrix(self) -> Matrix` — Builds the explicit `n x n` row-permutation matrix `P` such that `P * A = L * U`.
-- `pub fun Lu(a: Matrix) -> Result[LuResult,String]` — Computes the LU decomposition with partial pivoting (`P * A = L * U`) of square matrix `a`.
-- `pub fun Det(a: Matrix) -> Result[F64,String]` — Computes the determinant `det(a)` of square matrix `a` via partial-pivoting LU decomposition.
-- `pub fun Solve(a: Matrix, b: Vector) -> Result[Vector,String]` — Solves the square linear system `a * x = b` via partial-pivoting LU decomposition.
-- `pub fun SolveMatrix(a: Matrix, b: Matrix) -> Result[Matrix,String]` — Solves the multi-right-hand-side linear system `a * X = b` (`(n x n) * (n x k) = (n x k)`).
-- `pub fun Inverse(a: Matrix) -> Result[Matrix,String]` — Computes the matrix inverse `a^-1` via partial-pivoting LU decomposition, returning an error if `a` is singular.
-- `pub fun Cond(a: Matrix) -> Result[F64,String]` — Computes the Frobenius-norm condition number `||a||_F * ||a^-1||_F` of square matrix `a`.
-- `pub fun Cholesky(a: Matrix) -> Result[Matrix,String]` — Computes the lower-triangular Cholesky factor `L` of symmetric positive-definite matrix `a` (`a = L * L^T`).
-- `pub fun QrFull(a: Matrix) -> Result[AnonPos(Matrix,Matrix),String]` — Computes the full Householder QR decomposition `(Q_full, R_full)` (`Q_full`: `m x m`, `R_full`: `m x n`) for `m >= n`.
+- `pub fun Lu(a: Matrix) -> Result[LuResult,LinalgError]` — Computes the LU decomposition with partial pivoting (`P * A = L * U`) of square matrix `a`.
+- `pub fun Det(a: Matrix) -> Result[F64,LinalgError]` — Computes the determinant `det(a)` of square matrix `a` via partial-pivoting LU decomposition.
+- `pub fun Solve(a: Matrix, b: Vector) -> Result[Vector,LinalgError]` — Solves the square linear system `a * x = b` via partial-pivoting LU decomposition.
+- `pub fun SolveMatrix(a: Matrix, b: Matrix) -> Result[Matrix,LinalgError]` — Solves the multi-right-hand-side linear system `a * X = b` (`(n x n) * (n x k) = (n x k)`).
+- `pub fun Inverse(a: Matrix) -> Result[Matrix,LinalgError]` — Computes the matrix inverse `a^-1` via partial-pivoting LU decomposition, returning an error if `a` is singular.
+- `pub fun Cond(a: Matrix) -> Result[F64,LinalgError]` — Computes the Frobenius-norm condition number `||a||_F * ||a^-1||_F` of square matrix `a`.
+- `pub fun Cholesky(a: Matrix) -> Result[Matrix,LinalgError]` — Computes the lower-triangular Cholesky factor `L` of symmetric positive-definite matrix `a` (`a = L * L^T`).
+- `pub fun QrFull(a: Matrix) -> Result[AnonPos(Matrix,Matrix),LinalgError]` — Computes the full Householder QR decomposition `(Q_full, R_full)` (`Q_full`: `m x m`, `R_full`: `m x n`) for `m >= n`.
 - `pub struct Matrix { pub rows: I64 pub cols: I64 pub data: List[F64] }` — Dense 2D row-major floating-point matrix (`rows x cols`).
 - `pub fun Matrix.Zeros(r: I64, c: I64) -> Matrix` — Creates an `r x c` matrix filled with `0.0`.
 - `pub fun Matrix.Ones(r: I64, c: I64) -> Matrix` — Creates an `r x c` matrix filled with `1.0`.
 - `pub fun Matrix.Full(r: I64, c: I64, val: F64) -> Matrix` — Creates an `r x c` matrix filled with `val`.
 - `pub fun Matrix.Eye(n: I64) -> Matrix` — Creates an `n x n` identity matrix.
 - `pub fun Matrix.Diag(v: Vector) -> Matrix` — Creates an `n x n` diagonal matrix with diagonal entries taken from `v`.
-- `pub fun Matrix.FromRows(rows: List[List[F64]]) -> Result[Matrix,String]` — Constructs a `Matrix` from a rectangular list of row lists.
-- `pub fun Matrix.FromFlat(r: I64, c: I64, values: List[F64]) -> Result[Matrix,String]` — Constructs an `r x c` matrix from flat row-major `values`.
+- `pub fun Matrix.FromRows(rows: List[List[F64]]) -> Result[Matrix,LinalgError]` — Constructs a `Matrix` from a rectangular list of row lists.
+- `pub fun Matrix.FromFlat(r: I64, c: I64, values: List[F64]) -> Result[Matrix,LinalgError]` — Constructs an `r x c` matrix from flat row-major `values`.
 - `pub fun Matrix.Clone(self) -> Matrix` — Returns a deep copy of `self`.
 - `pub fun Matrix.Get(self, r: I64, c: I64) -> F64` — Returns the element at `(r, c)`.
 - `pub fun Matrix.Set(var self, r: I64, c: I64, val: F64)` — Sets the element at `(r, c)` to `val`.
@@ -45,40 +52,40 @@ Pure-Lin dense Vector, Matrix, and N-dimensional Tensor linear algebra library.
 - `pub fun Matrix.Trace(self) -> F64` — Returns the sum of diagonal elements `sum_i self(i, i)`.
 - `pub fun Matrix.FrobeniusNorm(self) -> F64` — Returns the Frobenius norm `sqrt(sum_{r,c} |a_{r,c}|^2)`.
 - `pub fun Matrix.ApproxEq(self, other: Matrix, tol: F64) -> Bool` — Returns `true` if `self` and `other` have identical dimensions and all entries differ by at most `tol`.
-- `pub fun Matrix.Add(self, other: Matrix) -> Result[Matrix,String]` — Elementwise matrix addition `self + other`.
-- `pub fun Matrix.Sub(self, other: Matrix) -> Result[Matrix,String]` — Elementwise matrix subtraction `self - other`.
+- `pub fun Matrix.Add(self, other: Matrix) -> Result[Matrix,LinalgError]` — Elementwise matrix addition `self + other`.
+- `pub fun Matrix.Sub(self, other: Matrix) -> Result[Matrix,LinalgError]` — Elementwise matrix subtraction `self - other`.
 - `pub fun Matrix.Scale(self, factor: F64) -> Matrix` — Multiplies every element of `self` by scalar `factor`.
-- `pub fun Matrix.Hadamard(self, other: Matrix) -> Result[Matrix,String]` — Elementwise (Hadamard) product `self * other`.
-- `pub fun Matrix.MatMul(self, other: Matrix) -> Result[Matrix,String]` — Matrix-matrix product `self * other`.
-- `pub fun Matrix.MatVec(self, x: Vector) -> Result[Vector,String]` — Matrix-vector product `self * x`.
+- `pub fun Matrix.Hadamard(self, other: Matrix) -> Result[Matrix,LinalgError]` — Elementwise (Hadamard) product `self * other`.
+- `pub fun Matrix.MatMul(self, other: Matrix) -> Result[Matrix,LinalgError]` — Matrix-matrix product `self * other`.
+- `pub fun Matrix.MatVec(self, x: Vector) -> Result[Vector,LinalgError]` — Matrix-vector product `self * x`.
 - `pub fun Matrix.ReLU(self) -> Matrix` — Applies `ReLU(x) = max(0, x)` elementwise.
-- `pub fun MatMul(a: Matrix, b: Matrix) -> Result[Matrix,String]` — Computes the matrix-matrix product `a * b` (`(m x k) * (k x n) -> m x n`).
-- `pub fun MatVec(a: Matrix, x: Vector) -> Result[Vector,String]` — Computes the matrix-vector product `a * x` (`(m x n) * n -> m`).
-- `pub fun Qr(a: Matrix) -> Result[AnonPos(Matrix,Matrix),String]` — Computes the thin (reduced) Householder QR decomposition `(Q, R)` (`Q`: `m x n` with `Q^T * Q = I_n`, `R`: `n x n` upper-triangular) for `m >= n`.
-- `pub fun LstSq(a: Matrix, b: Vector) -> Result[Vector,String]` — Solves the overdetermined or square linear least-squares problem `min_x ||a * x - b||_2` (`m >= n`) via Householder QR.
-- `pub fun EigenSymmetric(a: Matrix, maxIter: I64, tol: F64) -> Result[AnonPos(Vector,Matrix),String]` — Computes sorted ascending eigenvalues and corresponding orthonormal eigenvectors (`A * V = V * Diag(lambda)`)
+- `pub fun MatMul(a: Matrix, b: Matrix) -> Result[Matrix,LinalgError]` — Computes the matrix-matrix product `a * b` (`(m x k) * (k x n) -> m x n`).
+- `pub fun MatVec(a: Matrix, x: Vector) -> Result[Vector,LinalgError]` — Computes the matrix-vector product `a * x` (`(m x n) * n -> m`).
+- `pub fun Qr(a: Matrix) -> Result[AnonPos(Matrix,Matrix),LinalgError]` — Computes the thin (reduced) Householder QR decomposition `(Q, R)` (`Q`: `m x n` with `Q^T * Q = I_n`, `R`: `n x n` upper-triangular) for `m >= n`.
+- `pub fun LstSq(a: Matrix, b: Vector) -> Result[Vector,LinalgError]` — Solves the overdetermined or square linear least-squares problem `min_x ||a * x - b||_2` (`m >= n`) via Householder QR.
+- `pub fun EigenSymmetric(a: Matrix, maxIter: I64, tol: F64) -> Result[AnonPos(Vector,Matrix),LinalgError]` — Computes sorted ascending eigenvalues and corresponding orthonormal eigenvectors (`A * V = V * Diag(lambda)`)
 - `pub struct Tensor { pub shape: List[I64] pub data: List[F64] }` — Dense N-dimensional C-contiguous (row-major) floating-point tensor.
 - `pub fun Tensor.Zeros(shape: List[I64]) -> Tensor` — Creates an N-dimensional tensor of `shape` filled with `0.0`.
 - `pub fun Tensor.Ones(shape: List[I64]) -> Tensor` — Creates an N-dimensional tensor of `shape` filled with `1.0`.
 - `pub fun Tensor.Full(shape: List[I64], val: F64) -> Tensor` — Creates an N-dimensional tensor of `shape` filled with `val`.
-- `pub fun Tensor.FromData(shape: List[I64], data: List[F64]) -> Result[Tensor,String]` — Constructs a `Tensor` from `shape` and flat row-major `data`, validating dimension product.
+- `pub fun Tensor.FromData(shape: List[I64], data: List[F64]) -> Result[Tensor,LinalgError]` — Constructs a `Tensor` from `shape` and flat row-major `data`, validating dimension product.
 - `pub fun Tensor.Ndim(self) -> I64` — Returns the number of tensor dimensions (rank).
 - `pub fun Tensor.Numel(self) -> I64` — Returns the total number of scalar elements in `self`.
 - `pub fun Tensor.Clone(self) -> Tensor` — Returns a deep copy of `self`.
 - `pub fun Tensor.ApproxEq(self, other: Tensor, tol: F64) -> Bool` — Returns `true` if `self` and `other` have identical shapes and all entries differ by at most `tol`.
-- `pub fun Tensor.Reshape(self, newShape: List[I64]) -> Result[Tensor,String]` — Returns a tensor with the same data reshaped to `newShape` (supports at most one `-1` inferred dimension).
+- `pub fun Tensor.Reshape(self, newShape: List[I64]) -> Result[Tensor,LinalgError]` — Returns a tensor with the same data reshaped to `newShape` (supports at most one `-1` inferred dimension).
 - `pub fun Tensor.Get(self, indices: List[I64]) -> F64` — Reads the scalar element at multi-dimensional `indices`.
 - `pub fun Tensor.Set(var self, indices: List[I64], val: F64)` — Updates the scalar element at multi-dimensional `indices` to `val`.
-- `pub fun Tensor.Add(self, other: Tensor) -> Result[Tensor,String]` — NumPy-style broadcasted elementwise addition `self + other`.
-- `pub fun Tensor.Mul(self, other: Tensor) -> Result[Tensor,String]` — NumPy-style broadcasted elementwise multiplication `self * other`.
-- `pub fun Tensor.BroadcastAdd(self, other: Tensor) -> Result[Tensor,String]` — Alias for NumPy-style broadcasted elementwise addition `self + other`.
-- `pub fun Tensor.BroadcastMul(self, other: Tensor) -> Result[Tensor,String]` — Alias for NumPy-style broadcasted elementwise multiplication `self * other`.
+- `pub fun Tensor.Add(self, other: Tensor) -> Result[Tensor,LinalgError]` — NumPy-style broadcasted elementwise addition `self + other`.
+- `pub fun Tensor.Mul(self, other: Tensor) -> Result[Tensor,LinalgError]` — NumPy-style broadcasted elementwise multiplication `self * other`.
+- `pub fun Tensor.BroadcastAdd(self, other: Tensor) -> Result[Tensor,LinalgError]` — Alias for NumPy-style broadcasted elementwise addition `self + other`.
+- `pub fun Tensor.BroadcastMul(self, other: Tensor) -> Result[Tensor,LinalgError]` — Alias for NumPy-style broadcasted elementwise multiplication `self * other`.
 - `pub fun Tensor.Scale(self, factor: F64) -> Tensor` — Multiplies every element of `self` by scalar `factor`.
-- `pub fun Tensor.SumAxis(self, axis: I64) -> Result[Tensor,String]` — Sums elements along `axis` (supports negative axis indexing; reduces 1D `[N]` to `[1]`).
-- `pub fun Tensor.MeanAxis(self, axis: I64) -> Result[Tensor,String]` — Computes the arithmetic mean along `axis` (supports negative axis indexing; reduces 1D `[N]` to `[1]`).
+- `pub fun Tensor.SumAxis(self, axis: I64) -> Result[Tensor,LinalgError]` — Sums elements along `axis` (supports negative axis indexing; reduces 1D `[N]` to `[1]`).
+- `pub fun Tensor.MeanAxis(self, axis: I64) -> Result[Tensor,LinalgError]` — Computes the arithmetic mean along `axis` (supports negative axis indexing; reduces 1D `[N]` to `[1]`).
 - `pub fun Tensor.ReLU(self) -> Tensor` — Applies `ReLU(x) = max(0, x)` elementwise.
-- `pub fun BroadcastAdd(a: Tensor, b: Tensor) -> Result[Tensor,String]` — Computes NumPy-style broadcasted elementwise tensor addition `a + b`.
-- `pub fun BroadcastMul(a: Tensor, b: Tensor) -> Result[Tensor,String]` — Computes NumPy-style broadcasted elementwise tensor multiplication `a * b`.
+- `pub fun BroadcastAdd(a: Tensor, b: Tensor) -> Result[Tensor,LinalgError]` — Computes NumPy-style broadcasted elementwise tensor addition `a + b`.
+- `pub fun BroadcastMul(a: Tensor, b: Tensor) -> Result[Tensor,LinalgError]` — Computes NumPy-style broadcasted elementwise tensor multiplication `a * b`.
 - `pub fun Softmax(v: Vector) -> Vector` — Computes numerically stable softmax `exp(v_i - max(v)) / sum_j exp(v_j - max(v))` for `v`.
 - `pub fun ReLU(t: Tensor) -> Tensor` — Applies `ReLU(x) = max(0, x)` elementwise to an N-dimensional `Tensor`.
 - `pub fun ReLUVector(v: Vector) -> Vector` — Applies `ReLU(x) = max(0, x)` elementwise to a 1D `Vector`.
@@ -94,20 +101,20 @@ Pure-Lin dense Vector, Matrix, and N-dimensional Tensor linear algebra library.
 - `pub fun Vector.Set(var self, idx: I64, val: F64)` — Updates the element at `idx` to `val`.
 - `pub fun Vector.Clone(self) -> Vector` — Returns a deep copy of `self`.
 - `pub fun Vector.ApproxEq(self, other: Vector, tol: F64) -> Bool` — Returns `true` if `self` and `other` have the same length and all entries differ by at most `tol`.
-- `pub fun Vector.Dot(self, other: Vector) -> Result[F64,String]` — Computes the inner (dot) product `self . other`, returning an error on length mismatch.
+- `pub fun Vector.Dot(self, other: Vector) -> Result[F64,LinalgError]` — Computes the inner (dot) product `self . other`, returning an error on length mismatch.
 - `pub fun Vector.NormL1(self) -> F64` — Computes the Manhattan (`L1`) norm `sum(|x_i|)`.
 - `pub fun Vector.NormL2(self) -> F64` — Computes the Euclidean (`L2`) norm `sqrt(sum(x_i^2))` safely without overflow or underflow.
 - `pub fun Vector.NormInf(self) -> F64` — Computes the infinity (`L_inf`) norm `max(|x_i|)`.
-- `pub fun Vector.Normalize(self) -> Result[Vector,String]` — Returns a unit-length (`L2`-normalized) vector in the direction of `self`.
-- `pub fun Vector.Add(self, other: Vector) -> Result[Vector,String]` — Elementwise vector addition `self + other`.
-- `pub fun Vector.Sub(self, other: Vector) -> Result[Vector,String]` — Elementwise vector subtraction `self - other`.
+- `pub fun Vector.Normalize(self) -> Result[Vector,LinalgError]` — Returns a unit-length (`L2`-normalized) vector in the direction of `self`.
+- `pub fun Vector.Add(self, other: Vector) -> Result[Vector,LinalgError]` — Elementwise vector addition `self + other`.
+- `pub fun Vector.Sub(self, other: Vector) -> Result[Vector,LinalgError]` — Elementwise vector subtraction `self - other`.
 - `pub fun Vector.Scale(self, factor: F64) -> Vector` — Multiplies every element of `self` by scalar `factor`.
-- `pub fun Vector.Hadamard(self, other: Vector) -> Result[Vector,String]` — Elementwise (Hadamard) product `self * other`.
+- `pub fun Vector.Hadamard(self, other: Vector) -> Result[Vector,LinalgError]` — Elementwise (Hadamard) product `self * other`.
 - `pub fun Vector.Sum(self) -> F64` — Returns the sum of all elements in `self` (`0.0` if empty).
 - `pub fun Vector.Mean(self) -> F64` — Returns the arithmetic mean of `self` (`0.0` if empty).
 - `pub fun Vector.Variance(self) -> F64` — Returns the population variance `1/N * sum((x_i - mean)^2)` (`0.0` if empty).
 - `pub fun Vector.ArgMax(self) -> I64` — Returns the index of the maximum element in `self` (`-1` if empty).
-- `pub fun Vector.CosineSimilarity(self, other: Vector) -> Result[F64,String]` — Computes cosine similarity `(self . other) / (||self||_2 * ||other||_2)` in `[-1.0, 1.0]`.
+- `pub fun Vector.CosineSimilarity(self, other: Vector) -> Result[F64,LinalgError]` — Computes cosine similarity `(self . other) / (||self||_2 * ||other||_2)` in `[-1.0, 1.0]`.
 - `pub fun Vector.ReLU(self) -> Vector` — Applies `ReLU(x) = max(0, x)` elementwise.
 - `pub fun Vector.Softmax(self) -> Vector` — Computes numerically stable softmax probabilities summing to `1.0`.
 

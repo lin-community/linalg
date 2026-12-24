@@ -118,9 +118,9 @@ fun FactorHouseholderQrKernel(var rd: List[F64], var rhs: List[F64], var v0: Lis
 	}
 }
 
-fun FactorHouseholderQr(a: Matrix, var rhs: List[F64], applyRhs: Bool, keepReflectors: Bool) -> HouseholderQrFactors ! String {
+fun FactorHouseholderQr(a: Matrix, var rhs: List[F64], applyRhs: Bool, keepReflectors: Bool) -> HouseholderQrFactors ! LinalgError {
 	if a.data.Len() != a.rows * a.cols {
-		return .Err("linalg: invalid matrix buffer length in Qr")
+		return .Err(LinalgError.New(.InvalidInput, "linalg: invalid matrix buffer length in Qr"))
 	}
 	let m = a.rows
 	let n = a.cols
@@ -256,16 +256,18 @@ fun BackSubUpperKernel(rd: List[F64], b: List[F64], var out: List[F64], n: I64) 
 }
 
 /// Computes the thin (reduced) Householder QR decomposition `(Q, R)` (`Q`: `m x n` with `Q^T * Q = I_n`, `R`: `n x n` upper-triangular) for `m >= n`.
-pub fun Qr(a: Matrix) -> struct(Matrix, Matrix) ! String {
+pub fun Qr(a: Matrix) -> struct(Matrix, Matrix) ! LinalgError {
 	if a.rows <= 0 || a.cols <= 0 {
-		return .Err("linalg: Qr requires a non-empty matrix")
+		return .Err(LinalgError.New(.InvalidInput, "linalg: Qr requires a non-empty matrix"))
 	}
 	if a.data.Len() != a.rows * a.cols {
-		return .Err("linalg: invalid matrix buffer length in Qr")
+		return .Err(LinalgError.New(.InvalidInput, "linalg: invalid matrix buffer length in Qr"))
 	}
 	let m = a.rows
 	let n = a.cols
-	if m < n { return .Err("linalg: Qr requires rows >= cols (m >= n)") }
+	if m < n {
+		return .Err(LinalgError.New(.ShapeMismatch, "linalg: Qr requires rows >= cols (m >= n)"))
+	}
 
 	var noRhs: List[F64] = []
 	let factors = try FactorHouseholderQr(a, var noRhs, false, true)
@@ -286,18 +288,20 @@ pub fun Qr(a: Matrix) -> struct(Matrix, Matrix) ! String {
 }
 
 /// Solves the overdetermined or square linear least-squares problem `min_x ||a * x - b||_2` (`m >= n`) via Householder QR.
-pub fun LstSq(a: Matrix, b: Vector) -> Vector ! String {
+pub fun LstSq(a: Matrix, b: Vector) -> Vector ! LinalgError {
 	if a.rows <= 0 || a.cols <= 0 {
-		return .Err("linalg: LstSq requires a non-empty matrix")
+		return .Err(LinalgError.New(.InvalidInput, "linalg: LstSq requires a non-empty matrix"))
 	}
 	if a.rows < a.cols {
-		return .Err("linalg: LstSq requires rows >= cols (m >= n)")
+		return .Err(LinalgError.New(.ShapeMismatch, "linalg: LstSq requires rows >= cols (m >= n)"))
 	}
 	if b.Len() != a.rows {
-		return .Err("linalg: right-hand side length mismatch in LstSq")
+		return .Err(LinalgError.New(.ShapeMismatch, "linalg: right-hand side length mismatch in LstSq"))
 	}
 	let scale = a.FrobeniusNorm()
-	if scale == 0.0 { return .Err("linalg: rank-deficient zero matrix in LstSq") }
+	if scale == 0.0 {
+		return .Err(LinalgError.New(.Singular, "linalg: rank-deficient zero matrix in LstSq"))
+	}
 
 	let m = a.rows
 	let n = a.cols
@@ -310,7 +314,7 @@ pub fun LstSq(a: Matrix, b: Vector) -> Vector ! String {
 	let tol = 1e-12 * scale
 
 	if !LuDiagNonSingularKernel(rd, n, tol) {
-		return .Err("linalg: rank-deficient matrix in LstSq")
+		return .Err(LinalgError.New(.Singular, "linalg: rank-deficient matrix in LstSq"))
 	}
 	var xData = NewF64List(n)
 	BackSubUpperKernel(rd, rhs, var xData, n)
@@ -447,9 +451,11 @@ fun JacobiSweepsKernel(var d: List[F64], var v: List[F64], n: I64, maxIter: I64,
 
 /// Computes sorted ascending eigenvalues and corresponding orthonormal eigenvectors (`A * V = V * Diag(lambda)`)
 /// of real symmetric matrix `a` using cyclic Jacobi rotations.
-pub fun EigenSymmetric(a: Matrix, maxIter: I64, tol: F64) -> struct(Vector, Matrix) ! String {
+pub fun EigenSymmetric(a: Matrix, maxIter: I64, tol: F64) -> struct(Vector, Matrix) ! LinalgError {
 	let n = try ValidateSquareMatrix(a, "EigenSymmetric")
-	if maxIter <= 0 { return .Err("linalg: EigenSymmetric requires maxIter > 0") }
+	if maxIter <= 0 {
+		return .Err(LinalgError.New(.InvalidInput, "linalg: EigenSymmetric requires maxIter > 0"))
+	}
 	let scale = a.FrobeniusNorm()
 	let symTol = if scale > 0.0 { 1e-10 * scale } else { 1e-12 }
 	var r: I64 = 0
@@ -457,7 +463,7 @@ pub fun EigenSymmetric(a: Matrix, maxIter: I64, tol: F64) -> struct(Vector, Matr
 		var c = r + 1
 		for c < n {
 			if math.Abs(a.Get(r, c) - a.Get(c, r)) > symTol {
-				return .Err("linalg: EigenSymmetric requires a symmetric matrix")
+				return .Err(LinalgError.New(.NotSymmetric, "linalg: EigenSymmetric requires a symmetric matrix"))
 			}
 			c += 1
 		}
@@ -474,7 +480,7 @@ pub fun EigenSymmetric(a: Matrix, maxIter: I64, tol: F64) -> struct(Vector, Matr
 	if n == 1 { return .Ok(.(Vector{ data: [d.Get(0, 0)] }, v)) }
 
 	if !JacobiSweepsKernel(var dData, var v.data, n, maxIter, effTol) {
-		return .Err("linalg: EigenSymmetric failed to converge within maxIter")
+		return .Err(LinalgError.New(.Convergence, "linalg: EigenSymmetric failed to converge within maxIter"))
 	}
 
 	// Extract eigenvalues and sort ascending while permuting eigenvector columns

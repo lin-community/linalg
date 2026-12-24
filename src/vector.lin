@@ -224,9 +224,11 @@ def Vector {
 	}
 
 	/// Computes the inner (dot) product `self . other`, returning an error on length mismatch.
-	pub fun Dot(self, other: Vector) -> F64 ! String {
+	pub fun Dot(self, other: Vector) -> F64 ! LinalgError {
 		let n = self.Len()
-		if n != other.Len() { return .Err("linalg: vector length mismatch in Dot") }
+		if n != other.Len() {
+			return .Err(LinalgError.New(.ShapeMismatch, "linalg: vector length mismatch in Dot"))
+		}
 		.Ok(DotKernel(self.data, other.data, n))
 	}
 
@@ -246,16 +248,20 @@ def Vector {
 	}
 
 	/// Returns a unit-length (`L2`-normalized) vector in the direction of `self`.
-	pub fun Normalize(self) -> Vector ! String {
+	pub fun Normalize(self) -> Vector ! LinalgError {
 		let n = self.NormL2()
-		if n == 0.0 { return .Err("linalg: cannot normalize zero-norm vector") }
+		if n == 0.0 {
+			return .Err(LinalgError.New(.InvalidInput, "linalg: cannot normalize zero-norm vector"))
+		}
 		.Ok(self.Scale(1.0 / n))
 	}
 
 	/// Elementwise vector addition `self + other`.
-	pub fun Add(self, other: Vector) -> Vector ! String {
+	pub fun Add(self, other: Vector) -> Vector ! LinalgError {
 		let n = self.Len()
-		if n != other.Len() { return .Err("linalg: vector length mismatch in Add") }
+		if n != other.Len() {
+			return .Err(LinalgError.New(.ShapeMismatch, "linalg: vector length mismatch in Add"))
+		}
 		if n <= 0 { return .Ok(Vector{ data: [] }) }
 		var out = NewUninitF64List(n)
 		VectorAddKernel(var out, self.data, other.data, n)
@@ -263,9 +269,11 @@ def Vector {
 	}
 
 	/// Elementwise vector subtraction `self - other`.
-	pub fun Sub(self, other: Vector) -> Vector ! String {
+	pub fun Sub(self, other: Vector) -> Vector ! LinalgError {
 		let n = self.Len()
-		if n != other.Len() { return .Err("linalg: vector length mismatch in Sub") }
+		if n != other.Len() {
+			return .Err(LinalgError.New(.ShapeMismatch, "linalg: vector length mismatch in Sub"))
+		}
 		if n <= 0 { return .Ok(Vector{ data: [] }) }
 		var out = NewUninitF64List(n)
 		VectorSubKernel(var out, self.data, other.data, n)
@@ -282,10 +290,10 @@ def Vector {
 	}
 
 	/// Elementwise (Hadamard) product `self * other`.
-	pub fun Hadamard(self, other: Vector) -> Vector ! String {
+	pub fun Hadamard(self, other: Vector) -> Vector ! LinalgError {
 		let n = self.Len()
 		if n != other.Len() {
-			return .Err("linalg: vector length mismatch in Hadamard")
+			return .Err(LinalgError.New(.ShapeMismatch, "linalg: vector length mismatch in Hadamard"))
 		}
 		if n <= 0 { return .Ok(Vector{ data: [] }) }
 		var out = NewUninitF64List(n)
@@ -316,15 +324,17 @@ def Vector {
 	}
 
 	/// Computes cosine similarity `(self . other) / (||self||_2 * ||other||_2)` in `[-1.0, 1.0]`.
-	pub fun CosineSimilarity(self, other: Vector) -> F64 ! String {
+	pub fun CosineSimilarity(self, other: Vector) -> F64 ! LinalgError {
 		if self.Len() != other.Len() {
-			return .Err("linalg: vector length mismatch in CosineSimilarity")
+			return .Err(LinalgError.New(.ShapeMismatch, "linalg: vector length mismatch in CosineSimilarity"))
 		}
-		if self.Len() == 0 { return .Err("linalg: CosineSimilarity on empty vector") }
+		if self.Len() == 0 {
+			return .Err(LinalgError.New(.InvalidInput, "linalg: CosineSimilarity on empty vector"))
+		}
 		let na = self.NormL2()
 		let nb = other.NormL2()
 		if na == 0.0 || nb == 0.0 {
-			return .Err("linalg: CosineSimilarity with zero-norm vector")
+			return .Err(LinalgError.New(.InvalidInput, "linalg: CosineSimilarity with zero-norm vector"))
 		}
 		let dot = try self.Dot(other)
 		.Ok(math.Clamp(dot / (na * nb), -1.0, 1.0))

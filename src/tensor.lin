@@ -2,13 +2,15 @@ import core.cpu
 import core.math
 import core.simd
 
-fun ComputeNumelChecked(shape: List[I64]) -> I64 ! String {
+fun ComputeNumelChecked(shape: List[I64]) -> I64 ! LinalgError {
 	if shape.Len() == 0 {
-		return .Err("linalg: tensor shape must have at least one dimension")
+		return .Err(LinalgError.New(.InvalidInput, "linalg: tensor shape must have at least one dimension"))
 	}
 	var prod: I64 = 1
 	for d in shape {
-		if d <= 0 { return .Err("linalg: tensor shape dimensions must be positive") }
+		if d <= 0 {
+			return .Err(LinalgError.New(.InvalidInput, "linalg: tensor shape dimensions must be positive"))
+		}
 		prod *= d
 	}
 	.Ok(prod)
@@ -74,10 +76,10 @@ def Tensor {
 	}
 
 	/// Constructs a `Tensor` from `shape` and flat row-major `data`, validating dimension product.
-	pub fun FromData(shape: List[I64], data: List[F64]) -> Tensor ! String {
+	pub fun FromData(shape: List[I64], data: List[F64]) -> Tensor ! LinalgError {
 		let total = try ComputeNumelChecked(shape)
 		if data.Len() != total {
-			return .Err("linalg: data length does not match tensor shape numel")
+			return .Err(LinalgError.New(.ShapeMismatch, "linalg: data length does not match tensor shape numel"))
 		}
 		var sCopy: List[I64] = []
 		for d in shape {
@@ -131,9 +133,9 @@ def Tensor {
 	}
 
 	/// Returns a tensor with the same data reshaped to `newShape` (supports at most one `-1` inferred dimension).
-	pub fun Reshape(self, newShape: List[I64]) -> Tensor ! String {
+	pub fun Reshape(self, newShape: List[I64]) -> Tensor ! LinalgError {
 		if newShape.Len() == 0 {
-			return .Err("linalg: Reshape requires at least one dimension")
+			return .Err(LinalgError.New(.InvalidInput, "linalg: Reshape requires at least one dimension"))
 		}
 		let currentNumel = self.Numel()
 		var resolved: List[I64] = []
@@ -144,12 +146,12 @@ def Tensor {
 			let d = newShape[i]
 			if d == -1 {
 				if inferIdx >= 0 {
-					return .Err("linalg: Reshape allows at most one inferred (-1) dimension")
+					return .Err(LinalgError.New(.InvalidInput, "linalg: Reshape allows at most one inferred (-1) dimension"))
 				}
 				inferIdx = i
 				resolved.Push(1)
 			} else if d <= 0 {
-				return .Err("linalg: Reshape dimensions must be positive")
+				return .Err(LinalgError.New(.InvalidInput, "linalg: Reshape dimensions must be positive"))
 			} else {
 				knownProd *= d
 				resolved.Push(d)
@@ -159,15 +161,15 @@ def Tensor {
 
 		if inferIdx >= 0 {
 			if currentNumel == 0 || currentNumel % knownProd != 0 {
-				return .Err("linalg: cannot infer dimension in Reshape for incompatible numel")
+				return .Err(LinalgError.New(.ShapeMismatch, "linalg: cannot infer dimension in Reshape for incompatible numel"))
 			}
 			let inferred = currentNumel / knownProd
 			if inferred <= 0 {
-				return .Err("linalg: inferred Reshape dimension must be positive")
+				return .Err(LinalgError.New(.InvalidInput, "linalg: inferred Reshape dimension must be positive"))
 			}
 			resolved.Set(inferIdx, inferred)
 		} else if knownProd != currentNumel {
-			return .Err("linalg: Reshape numel mismatch")
+			return .Err(LinalgError.New(.ShapeMismatch, "linalg: Reshape numel mismatch"))
 		}
 
 		var dCopy: List[F64] = []
@@ -190,22 +192,22 @@ def Tensor {
 	}
 
 	/// NumPy-style broadcasted elementwise addition `self + other`.
-	pub fun Add(self, other: Tensor) -> Tensor ! String {
+	pub fun Add(self, other: Tensor) -> Tensor ! LinalgError {
 		BroadcastAdd(self, other)
 	}
 
 	/// NumPy-style broadcasted elementwise multiplication `self * other`.
-	pub fun Mul(self, other: Tensor) -> Tensor ! String {
+	pub fun Mul(self, other: Tensor) -> Tensor ! LinalgError {
 		BroadcastMul(self, other)
 	}
 
 	/// Alias for NumPy-style broadcasted elementwise addition `self + other`.
-	pub fun BroadcastAdd(self, other: Tensor) -> Tensor ! String {
+	pub fun BroadcastAdd(self, other: Tensor) -> Tensor ! LinalgError {
 		BroadcastAdd(self, other)
 	}
 
 	/// Alias for NumPy-style broadcasted elementwise multiplication `self * other`.
-	pub fun BroadcastMul(self, other: Tensor) -> Tensor ! String {
+	pub fun BroadcastMul(self, other: Tensor) -> Tensor ! LinalgError {
 		BroadcastMul(self, other)
 	}
 
@@ -223,13 +225,15 @@ def Tensor {
 	}
 
 	/// Sums elements along `axis` (supports negative axis indexing; reduces 1D `[N]` to `[1]`).
-	pub fun SumAxis(self, axis: I64) -> Tensor ! String {
+	pub fun SumAxis(self, axis: I64) -> Tensor ! LinalgError {
 		let ndim = self.Ndim()
 		if ndim == 0 || self.Numel() == 0 {
-			return .Err("linalg: SumAxis on empty tensor")
+			return .Err(LinalgError.New(.InvalidInput, "linalg: SumAxis on empty tensor"))
 		}
 		let ax = if axis < 0 { ndim + axis } else { axis }
-		if ax < 0 || ax >= ndim { return .Err("linalg: axis out of bounds in SumAxis") }
+		if ax < 0 || ax >= ndim {
+			return .Err(LinalgError.New(.InvalidInput, "linalg: axis out of bounds in SumAxis"))
+		}
 
 		var outer: I64 = 1
 		var k: I64 = 0
@@ -281,7 +285,7 @@ def Tensor {
 	}
 
 	/// Computes the arithmetic mean along `axis` (supports negative axis indexing; reduces 1D `[N]` to `[1]`).
-	pub fun MeanAxis(self, axis: I64) -> Tensor ! String {
+	pub fun MeanAxis(self, axis: I64) -> Tensor ! LinalgError {
 		let ndim = self.Ndim()
 		let ax = if axis < 0 { ndim + axis } else { axis }
 		let summed = try self.SumAxis(axis)
@@ -295,11 +299,11 @@ def Tensor {
 	}
 }
 
-fun BroadcastBinaryOp(a: Tensor, b: Tensor, isMul: Bool) -> Tensor ! String {
+fun BroadcastBinaryOp(a: Tensor, b: Tensor, isMul: Bool) -> Tensor ! LinalgError {
 	let na = a.Ndim()
 	let nb = b.Ndim()
 	if na == 0 || nb == 0 || a.Numel() == 0 || b.Numel() == 0 {
-		return .Err("linalg: cannot broadcast empty tensor")
+		return .Err(LinalgError.New(.InvalidInput, "linalg: cannot broadcast empty tensor"))
 	}
 	let rank = math.MaxI64(na, nb)
 	var aPad: List[I64] = []
@@ -311,10 +315,10 @@ fun BroadcastBinaryOp(a: Tensor, b: Tensor, isMul: Bool) -> Tensor ! String {
 		let da = if k < rank - na { 1 } else { a.shape[k - (rank - na)] }
 		let db = if k < rank - nb { 1 } else { b.shape[k - (rank - nb)] }
 		if da <= 0 || db <= 0 {
-			return .Err("linalg: invalid non-positive dimension in broadcast")
+			return .Err(LinalgError.New(.InvalidInput, "linalg: invalid non-positive dimension in broadcast"))
 		}
 		if da != db && da != 1 && db != 1 {
-			return .Err("linalg: incompatible tensor shapes for broadcasting")
+			return .Err(LinalgError.New(.ShapeMismatch, "linalg: incompatible tensor shapes for broadcasting"))
 		}
 		aPad.Push(da)
 		bPad.Push(db)
@@ -375,12 +379,12 @@ fun BroadcastBinaryOp(a: Tensor, b: Tensor, isMul: Bool) -> Tensor ! String {
 }
 
 /// Computes NumPy-style broadcasted elementwise tensor addition `a + b`.
-pub fun BroadcastAdd(a: Tensor, b: Tensor) -> Tensor ! String {
+pub fun BroadcastAdd(a: Tensor, b: Tensor) -> Tensor ! LinalgError {
 	BroadcastBinaryOp(a, b, false)
 }
 
 /// Computes NumPy-style broadcasted elementwise tensor multiplication `a * b`.
-pub fun BroadcastMul(a: Tensor, b: Tensor) -> Tensor ! String {
+pub fun BroadcastMul(a: Tensor, b: Tensor) -> Tensor ! LinalgError {
 	BroadcastBinaryOp(a, b, true)
 }
 

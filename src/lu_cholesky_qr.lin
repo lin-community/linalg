@@ -436,21 +436,22 @@ pub fun Cholesky(a: Matrix) -> Matrix ! LinalgError {
 // ============================================================================
 
 @NoGC
-fun QrFullKernel(var qd: List[F64], var rd: List[F64], var x: List[F64], m: I64, n: I64) {
+fun QrFullKernel(var qd: List[F64], var rd: List[F64], var x: List[F64], var work: List[F64], m: I64, n: I64) {
 	if m <= 0 || n <= 0 || m < n {
 		return
 	}
-	if m * m > qd.Len() || m * n > rd.Len() || m > x.Len() {
+	if m * m > qd.Len() || m * n > rd.Len() || m > x.Len() || n > work.Len() {
 		return
 	}
 	let use256 = HasSimd256()
 	let use128 = HasSimd128()
-	fixed (qd, rd, x) {
-		// SAFETY: Buffers are pinned, `m * m <= qd.Len()`, `m * n <= rd.Len()`, `m <= x.Len()`, `m >= n` checked above.
+	fixed (qd, rd, x, work) {
+		// SAFETY: Buffers are pinned, `m * m <= qd.Len()`, `m * n <= rd.Len()`, `m <= x.Len()`, `n <= work.Len()`, `m >= n` checked above.
 		unsafe {
 			let pq = qd.AsPtr()
 			let pr = rd.AsPtr()
 			let px = x.AsPtr()
+			let pw = work.AsPtr()
 			var k: I64 = 0
 			for k < n {
 				let subLen = m - k
@@ -472,22 +473,35 @@ fun QrFullKernel(var qd: List[F64], var rd: List[F64], var x: List[F64], m: I64,
 							vi += 1
 						}
 
-						var col = k
-						for col < n {
-							var dot = 0.0
-							var rowOff: I64 = 0
-							for rowOff < subLen {
-								dot += px[rowOff] * pr[(k + rowOff) * n + col]
-								rowOff += 1
+						// Row-major contiguous SIMD reflection on R[k..m, k..n] (replaces strided column loops).
+						let colLen = n - k
+						let pwK = pw + k
+						FillF64Ptr(pwK, colLen, 0.0)
+						var rowOff: I64 = 0
+						for rowOff < subLen {
+							let rRowPtr = pr + (k + rowOff) * n + k
+							let vx = px[rowOff]
+							if use256 {
+								AxpySlicePtrSimd256(pwK, rRowPtr, colLen, vx)
+							} else if use128 {
+								AxpySlicePtrSimd128(pwK, rRowPtr, colLen, vx)
+							} else {
+								AxpySlicePtrScalar(pwK, rRowPtr, colLen, vx)
 							}
-							let twoDot = 2.0 * dot
-							rowOff = 0
-							for rowOff < subLen {
-								let idx = (k + rowOff) * n + col
-								pr[idx] = pr[idx] - twoDot * px[rowOff]
-								rowOff += 1
+							rowOff += 1
+						}
+						rowOff = 0
+						for rowOff < subLen {
+							let rRowPtr = pr + (k + rowOff) * n + k
+							let negTwoVx = -2.0 * px[rowOff]
+							if use256 {
+								AxpySlicePtrSimd256(rRowPtr, pwK, colLen, negTwoVx)
+							} else if use128 {
+								AxpySlicePtrSimd128(rRowPtr, pwK, colLen, negTwoVx)
+							} else {
+								AxpySlicePtrScalar(rRowPtr, pwK, colLen, negTwoVx)
 							}
-							col += 1
+							rowOff += 1
 						}
 
 						var subRow = k + 1
@@ -556,7 +570,8 @@ pub fun QrFull(a: Matrix) -> struct(Matrix, Matrix) ! LinalgError {
 	var q = Matrix.Eye(m)
 	var rMat = a.Clone()
 	var x = NewF64List(m)
-	QrFullKernel(var q.data, var rMat.data, var x, m, n)
+	var work = NewF64List(n)
+	QrFullKernel(var q.data, var rMat.data, var x, var work, m, n)
 	.Ok(.(q, rMat))
 }
 

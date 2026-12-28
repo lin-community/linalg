@@ -12,12 +12,13 @@ fun FactorHouseholderQrKernel(
 	var v0: List[F64],
 	var neg: List[Bool],
 	var x: List[F64],
+	var work: List[F64],
 	m: I64,
 	n: I64,
 	applyRhs: Bool,
 	keepReflectors: Bool,
 ) {
-	if m <= 0 || n <= 0 || m < n || m * n > rd.Len() || m > x.Len() {
+	if m <= 0 || n <= 0 || m < n || m * n > rd.Len() || m > x.Len() || n > work.Len() {
 		return
 	}
 	if applyRhs && m > rhs.Len() {
@@ -28,14 +29,15 @@ fun FactorHouseholderQrKernel(
 	}
 	let use256 = HasSimd256()
 	let use128 = HasSimd128()
-	fixed (rd, rhs, v0, neg, x) {
-		// SAFETY: Buffers are pinned and dimensions for `rd`, `x`, optional `rhs`, and optional `v0`/`neg` are checked above.
+	fixed (rd, rhs, v0, neg, x, work) {
+		// SAFETY: Buffers are pinned and dimensions for `rd`, `x`, `work`, optional `rhs`, and optional `v0`/`neg` are checked above.
 		unsafe {
 			let pr = rd.AsPtr()
 			let pRhs = rhs.AsPtr()
 			let pv0 = v0.AsPtr()
 			let pNeg = neg.AsPtr()
 			let px = x.AsPtr()
+			let pw = work.AsPtr()
 			var k: I64 = 0
 			for k < n {
 				let subLen = m - k
@@ -58,22 +60,35 @@ fun FactorHouseholderQrKernel(
 							vi += 1
 						}
 
-						var col = k
-						for col < n {
-							var dot = 0.0
-							var rowOff: I64 = 0
-							for rowOff < subLen {
-								dot += px[rowOff] * pr[(k + rowOff) * n + col]
-								rowOff += 1
+						// Row-major contiguous SIMD reflection on R[k..m, k..n].
+						let colLen = n - k
+						let pwK = pw + k
+						FillF64Ptr(pwK, colLen, 0.0)
+						var rowOff: I64 = 0
+						for rowOff < subLen {
+							let rRowPtr = pr + (k + rowOff) * n + k
+							let vx = px[rowOff]
+							if use256 {
+								AxpySlicePtrSimd256(pwK, rRowPtr, colLen, vx)
+							} else if use128 {
+								AxpySlicePtrSimd128(pwK, rRowPtr, colLen, vx)
+							} else {
+								AxpySlicePtrScalar(pwK, rRowPtr, colLen, vx)
 							}
-							let twoDot = 2.0 * dot
-							rowOff = 0
-							for rowOff < subLen {
-								let idx = (k + rowOff) * n + col
-								pr[idx] = pr[idx] - twoDot * px[rowOff]
-								rowOff += 1
+							rowOff += 1
+						}
+						rowOff = 0
+						for rowOff < subLen {
+							let rRowPtr = pr + (k + rowOff) * n + k
+							let negTwoVx = -2.0 * px[rowOff]
+							if use256 {
+								AxpySlicePtrSimd256(rRowPtr, pwK, colLen, negTwoVx)
+							} else if use128 {
+								AxpySlicePtrSimd128(rRowPtr, pwK, colLen, negTwoVx)
+							} else {
+								AxpySlicePtrScalar(rRowPtr, pwK, colLen, negTwoVx)
 							}
-							col += 1
+							rowOff += 1
 						}
 
 						if applyRhs {
@@ -152,7 +167,8 @@ fun FactorHouseholderQr(
 		neg = NewBoolList(n)
 	}
 	var x = NewF64List(m)
-	FactorHouseholderQrKernel(var r.data, var rhs, var v0, var neg, var x, m, n, applyRhs, keepReflectors)
+	var work = NewF64List(n)
+	FactorHouseholderQrKernel(var r.data, var rhs, var v0, var neg, var x, var work, m, n, applyRhs, keepReflectors)
 	.Ok(HouseholderQrFactors{ r: r; v0: v0; neg: neg })
 }
 

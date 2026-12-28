@@ -1,10 +1,11 @@
-import core.cpu
 import core.math
 import core.simd
 
 @NoGC
 fun VectorScaleKernel(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
 	fixed (od, ad) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
 		unsafe {
@@ -34,7 +35,9 @@ fun VectorScaleKernel(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
 
 @NoGC
 fun VectorReluScalar(var od: List[F64], ad: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
 	fixed (od, ad) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
 		unsafe {
@@ -52,7 +55,9 @@ fun VectorReluScalar(var od: List[F64], ad: List[F64], n: I64) {
 
 @NoGC
 fun VectorReluSimd128(var od: List[F64], ad: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
 	fixed (od, ad) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
 		unsafe {
@@ -75,7 +80,9 @@ fun VectorReluSimd128(var od: List[F64], ad: List[F64], n: I64) {
 
 @NoGC
 fun VectorReluSimd256(var od: List[F64], ad: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
 	fixed (od, ad) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
 		unsafe {
@@ -98,7 +105,9 @@ fun VectorReluSimd256(var od: List[F64], ad: List[F64], n: I64) {
 
 @NoGC
 fun VectorReluKernel(var od: List[F64], ad: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
 	fixed (od, ad) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
 		unsafe {
@@ -140,8 +149,10 @@ def Vector {
 	/// Creates a `Vector` copying elements from `values`.
 	pub fun New(values: List[F64]) -> Vector {
 		let n = values.Len()
-		if n <= 0 { return Vector{ data: [] } }
-		var out = List[F64].WithCapacity(n)
+		if n <= 0 {
+			return Vector{ data: [] }
+		}
+		let out = List[F64].WithCapacity(n)
 		out.AppendAll(values)
 		Vector{ data: out }
 	}
@@ -163,13 +174,21 @@ def Vector {
 
 	/// Creates `num` evenly spaced values over the closed interval `[start, stop]`.
 	pub fun Linspace(start: F64, stop: F64, num: I64) -> Vector {
-		if num <= 0 { return Vector{ data: [] } }
-		if num == 1 { return Vector{ data: [start] } }
-		var out = List[F64].WithCapacity(num)
+		if num <= 0 {
+			return Vector{ data: [] }
+		}
+		if num == 1 {
+			return Vector{ data: [start] }
+		}
+		let out = List[F64].WithCapacity(num)
 		let step = (stop - start) / (num - 1) as F64
 		var i: I64 = 0
 		for i < num {
-			out.Push(if i == num - 1 { stop } else { start + i as F64 * step })
+			out.Push(if i == num - 1 {
+				stop
+			} else {
+				start + i as F64 * step
+			})
 			i += 1
 		}
 		Vector{ data: out }
@@ -177,13 +196,23 @@ def Vector {
 
 	/// Creates values in the half-open interval `[start, stop)` spaced by `step`.
 	pub fun Arange(start: F64, stop: F64, step: F64) -> Vector {
-		if step == 0.0 { return Vector{ data: [] } }
+		if step == 0.0 {
+			return Vector{ data: [] }
+		}
 		let rawCount = (stop - start) / step
-		if rawCount <= 0.0 { return Vector{ data: [] } }
+		if rawCount <= 0.0 {
+			return Vector{ data: [] }
+		}
 		let rounded = math.Round(rawCount)
-		let count = if math.Abs(rawCount - rounded) <= 1e-12 * math.Max(1.0, rawCount) { rounded as I64 } else { math.Ceil(rawCount) as I64 }
-		if count <= 0 { return Vector{ data: [] } }
-		var out = List[F64].WithCapacity(count)
+		let count = if math.Abs(rawCount - rounded) <= 1e-12 * math.Max(1.0, rawCount) {
+			rounded as I64
+		} else {
+			math.Ceil(rawCount) as I64
+		}
+		if count <= 0 {
+			return Vector{ data: [] }
+		}
+		let out = List[F64].WithCapacity(count)
 		var i: I64 = 0
 		for i < count {
 			out.Push(start + i as F64 * step)
@@ -214,10 +243,14 @@ def Vector {
 
 	/// Returns `true` if `self` and `other` have the same length and all entries differ by at most `tol`.
 	pub fun ApproxEq(self, other: Vector, tol: F64) -> Bool {
-		if self.Len() != other.Len() { return false }
+		if self.Len() != other.Len() {
+			return false
+		}
 		var i: I64 = 0
 		for i < self.Len() {
-			if math.Abs(self.data[i] - other.data[i]) > tol { return false }
+			if math.Abs(self.data[i] - other.data[i]) > tol {
+				return false
+			}
 			i += 1
 		}
 		true
@@ -262,7 +295,9 @@ def Vector {
 		if n != other.Len() {
 			return .Err(LinalgError.New(.ShapeMismatch, "linalg: vector length mismatch in Add"))
 		}
-		if n <= 0 { return .Ok(Vector{ data: [] }) }
+		if n <= 0 {
+			return .Ok(Vector{ data: [] })
+		}
 		var out = NewUninitF64List(n)
 		VectorAddKernel(var out, self.data, other.data, n)
 		.Ok(Vector{ data: out })
@@ -274,7 +309,9 @@ def Vector {
 		if n != other.Len() {
 			return .Err(LinalgError.New(.ShapeMismatch, "linalg: vector length mismatch in Sub"))
 		}
-		if n <= 0 { return .Ok(Vector{ data: [] }) }
+		if n <= 0 {
+			return .Ok(Vector{ data: [] })
+		}
 		var out = NewUninitF64List(n)
 		VectorSubKernel(var out, self.data, other.data, n)
 		.Ok(Vector{ data: out })
@@ -283,7 +320,9 @@ def Vector {
 	/// Multiplies every element of `self` by scalar `factor`.
 	pub fun Scale(self, factor: F64) -> Vector {
 		let n = self.data.Len()
-		if n <= 0 { return Vector{ data: [] } }
+		if n <= 0 {
+			return Vector{ data: [] }
+		}
 		var out = NewUninitF64List(n)
 		VectorScaleKernel(var out, self.data, n, factor)
 		Vector{ data: out }
@@ -295,7 +334,9 @@ def Vector {
 		if n != other.Len() {
 			return .Err(LinalgError.New(.ShapeMismatch, "linalg: vector length mismatch in Hadamard"))
 		}
-		if n <= 0 { return .Ok(Vector{ data: [] }) }
+		if n <= 0 {
+			return .Ok(Vector{ data: [] })
+		}
 		var out = NewUninitF64List(n)
 		VectorMulKernel(var out, self.data, other.data, n)
 		.Ok(Vector{ data: out })
@@ -309,7 +350,9 @@ def Vector {
 	/// Returns the arithmetic mean of `self` (`0.0` if empty).
 	pub fun Mean(self) -> F64 {
 		let n = self.Len()
-		if n == 0 { return 0.0 }
+		if n == 0 {
+			return 0.0
+		}
 		self.Sum() / n as F64
 	}
 
@@ -393,7 +436,8 @@ fun ExtractColKernel(ad: List[F64], var out: List[F64], rows: I64, cols: I64, co
 fun ExtractSliceKernel(ad: List[F64], var out: List[F64], cols: I64, rs: I64, re: I64, cs: I64, ce: I64) {
 	let nr = re - rs
 	let nc = ce - cs
-	if nr <= 0 || nc <= 0 || cols <= 0 || rs < 0 || cs < 0 || ce > cols || re * cols > ad.Len() || nr * nc > out.Len() {
+	if nr <= 0 || nc <= 0 || cols <= 0 || rs < 0 || cs < 0 || ce > cols ||
+			re * cols > ad.Len() || nr * nc > out.Len() {
 		return
 	}
 	fixed (ad, out) {
@@ -419,9 +463,13 @@ fun ExtractSliceKernel(ad: List[F64], var out: List[F64], cols: I64, rs: I64, re
 
 @NoGC
 fun TransposeKernel(ad: List[F64], var od: List[F64], rows: I64, cols: I64) {
-	if rows <= 0 || cols <= 0 { return }
+	if rows <= 0 || cols <= 0 {
+		return
+	}
 	let total = rows * cols
-	if total > ad.Len() || total > od.Len() { return }
+	if total > ad.Len() || total > od.Len() {
+		return
+	}
 	fixed (ad, od) {
 		// SAFETY: Buffers are pinned and `total == rows * cols <= ad.Len(), od.Len()` is checked above.
 		unsafe {
@@ -429,10 +477,18 @@ fun TransposeKernel(ad: List[F64], var od: List[F64], rows: I64, cols: I64) {
 			let po = od.AsPtr()
 			var r0: I64 = 0
 			for r0 < rows {
-				let rEnd = if r0 + TRANSPOSE_BLOCK < rows { r0 + TRANSPOSE_BLOCK } else { rows }
+				let rEnd = if r0 + TRANSPOSE_BLOCK < rows {
+					r0 + TRANSPOSE_BLOCK
+				} else {
+					rows
+				}
 				var c0: I64 = 0
 				for c0 < cols {
-					let cEnd = if c0 + TRANSPOSE_BLOCK < cols { c0 + TRANSPOSE_BLOCK } else { cols }
+					let cEnd = if c0 + TRANSPOSE_BLOCK < cols {
+						c0 + TRANSPOSE_BLOCK
+					} else {
+						cols
+					}
 					var r = r0
 					for r < rEnd {
 						let aRow = pa + r * cols

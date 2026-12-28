@@ -1,4 +1,3 @@
-import core.cpu
 import core.math
 import core.simd
 
@@ -7,10 +6,26 @@ import core.simd
 /// are applied to `rhs`, so its first `n` entries become `Q^T * b` for the thin Q.
 /// Reflectors are only packed into the lower triangle when `keepReflectors` is true.
 @NoGC
-fun FactorHouseholderQrKernel(var rd: List[F64], var rhs: List[F64], var v0: List[F64], var neg: List[Bool], var x: List[F64], m: I64, n: I64, applyRhs: Bool, keepReflectors: Bool) {
-	if m <= 0 || n <= 0 || m < n || m * n > rd.Len() || m > x.Len() { return }
-	if applyRhs && m > rhs.Len() { return }
-	if keepReflectors && (n > v0.Len() || n > neg.Len()) { return }
+fun FactorHouseholderQrKernel(
+	var rd: List[F64],
+	var rhs: List[F64],
+	var v0: List[F64],
+	var neg: List[Bool],
+	var x: List[F64],
+	m: I64,
+	n: I64,
+	applyRhs: Bool,
+	keepReflectors: Bool,
+) {
+	if m <= 0 || n <= 0 || m < n || m * n > rd.Len() || m > x.Len() {
+		return
+	}
+	if applyRhs && m > rhs.Len() {
+		return
+	}
+	if keepReflectors && (n > v0.Len() || n > neg.Len()) {
+		return
+	}
 	let use256 = HasSimd256()
 	let use128 = HasSimd128()
 	fixed (rd, rhs, v0, neg, x) {
@@ -118,7 +133,12 @@ fun FactorHouseholderQrKernel(var rd: List[F64], var rhs: List[F64], var v0: Lis
 	}
 }
 
-fun FactorHouseholderQr(a: Matrix, var rhs: List[F64], applyRhs: Bool, keepReflectors: Bool) -> HouseholderQrFactors ! LinalgError {
+fun FactorHouseholderQr(
+	a: Matrix,
+	var rhs: List[F64],
+	applyRhs: Bool,
+	keepReflectors: Bool,
+) -> HouseholderQrFactors ! LinalgError {
 	if a.data.Len() != a.rows * a.cols {
 		return .Err(LinalgError.New(.InvalidInput, "linalg: invalid matrix buffer length in Qr"))
 	}
@@ -138,7 +158,9 @@ fun FactorHouseholderQr(a: Matrix, var rhs: List[F64], applyRhs: Bool, keepRefle
 
 @NoGC
 fun ThinRKernel(rd: List[F64], var rData: List[F64], n: I64) {
-	if n <= 0 || n * n > rd.Len() || n * n > rData.Len() { return }
+	if n <= 0 || n * n > rd.Len() || n * n > rData.Len() {
+		return
+	}
 	fixed (rd, rData) {
 		// SAFETY: Buffers are pinned and `0 < n * n <= rd.Len(), rData.Len()` is checked above.
 		unsafe {
@@ -160,7 +182,9 @@ fun ThinRKernel(rd: List[F64], var rData: List[F64], n: I64) {
 
 @NoGC
 fun ThinQInitKernel(var qData: List[F64], m: I64, n: I64) {
-	if m <= 0 || n <= 0 || m * n > qData.Len() { return }
+	if m <= 0 || n <= 0 || m * n > qData.Len() {
+		return
+	}
 	fixed (qData) {
 		// SAFETY: `qData` is pinned and `0 < m * n <= qData.Len()` is checked above.
 		unsafe {
@@ -232,7 +256,9 @@ fun ThinQApplyKernel(var qData: List[F64], rd: List[F64], v0: List[F64], neg: Li
 
 @NoGC
 fun BackSubUpperKernel(rd: List[F64], b: List[F64], var out: List[F64], n: I64) {
-	if n <= 0 || n * n > rd.Len() || n > b.Len() || n > out.Len() { return }
+	if n <= 0 || n * n > rd.Len() || n > b.Len() || n > out.Len() {
+		return
+	}
 	fixed (rd, b, out) {
 		// SAFETY: Buffers are pinned and `n * n <= rd.Len()`, `n <= b.Len(), out.Len()` are checked above.
 		unsafe {
@@ -327,7 +353,9 @@ pub fun LstSq(a: Matrix, b: Vector) -> Vector ! LinalgError {
 
 @NoGC
 fun InitSymAvgKernel(ad: List[F64], var dd: List[F64], n: I64) {
-	if n <= 0 || n * n > ad.Len() || n * n > dd.Len() { return }
+	if n <= 0 || n * n > ad.Len() || n * n > dd.Len() {
+		return
+	}
 	fixed (ad, dd) {
 		// SAFETY: Buffers are pinned and `0 < n * n <= ad.Len(), dd.Len()` is checked above.
 		unsafe {
@@ -352,7 +380,9 @@ fun InitSymAvgKernel(ad: List[F64], var dd: List[F64], n: I64) {
 
 @NoGC
 fun JacobiSweepsKernel(var d: List[F64], var v: List[F64], n: I64, maxIter: I64, effTol: F64) -> Bool {
-	if n <= 0 || n * n > d.Len() || n * n > v.Len() { return false }
+	if n <= 0 || n * n > d.Len() || n * n > v.Len() {
+		return false
+	}
 	fixed (d, v) {
 		// SAFETY: Buffers are pinned and `0 < n * n <= d.Len(), v.Len()` is checked above.
 		unsafe {
@@ -374,7 +404,9 @@ fun JacobiSweepsKernel(var d: List[F64], var v: List[F64], n: I64, maxIter: I64,
 					}
 					pCheck += 1
 				}
-				if maxOff <= effTol { return true }
+				if maxOff <= effTol {
+					return true
+				}
 
 				var p: I64 = 0
 				for p < n - 1 {
@@ -388,7 +420,11 @@ fun JacobiSweepsKernel(var d: List[F64], var v: List[F64], n: I64, maxIter: I64,
 							let aqq = pd[qRow + q]
 							let tau = (aqq - app) / (2.0 * apq)
 							let root = Hypot(1.0, tau)
-							let t = if tau >= 0.0 { 1.0 / (tau + root) } else { -1.0 / (-tau + root) }
+							let t = if tau >= 0.0 {
+								1.0 / (tau + root)
+							} else {
+								-1.0 / (-tau + root)
+							}
 							let c = 1.0 / Hypot(1.0, t)
 							let s = t * c
 
@@ -471,20 +507,24 @@ pub fun EigenSymmetric(a: Matrix, maxIter: I64, tol: F64) -> struct(Vector, Matr
 	}
 
 	let effTol = if tol > 0.0 { tol } else { 1e-12 * scale }
-	if scale == 0.0 { return .Ok(.(Vector.Zeros(n), Matrix.Eye(n))) }
+	if scale == 0.0 {
+		return .Ok(.(Vector.Zeros(n), Matrix.Eye(n)))
+	}
 	var dData = NewF64List(n * n)
 	InitSymAvgKernel(a.data, var dData, n)
-	var d = Matrix{ rows: n; cols: n; data: dData }
+	let d = Matrix{ rows: n; cols: n; data: dData }
 	var v = Matrix.Eye(n)
 
-	if n == 1 { return .Ok(.(Vector{ data: [d.Get(0, 0)] }, v)) }
+	if n == 1 {
+		return .Ok(.(Vector{ data: [d.Get(0, 0)] }, v))
+	}
 
 	if !JacobiSweepsKernel(var dData, var v.data, n, maxIter, effTol) {
 		return .Err(LinalgError.New(.Convergence, "linalg: EigenSymmetric failed to converge within maxIter"))
 	}
 
 	// Extract eigenvalues and sort ascending while permuting eigenvector columns
-	var evals: List[F64] = []
+	let evals = List[F64].WithCapacity(n)
 	var idx: I64 = 0
 	for idx < n {
 		evals.Push(d.Get(idx, idx))

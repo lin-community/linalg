@@ -1,4 +1,3 @@
-import core.cpu
 import core.math
 import core.simd
 
@@ -18,7 +17,7 @@ fun ComputeNumelChecked(shape: List[I64]) -> I64 ! LinalgError {
 
 fun ComputeStrides(shape: List[I64]) -> List[I64] {
 	let ndim = shape.Len()
-	var strides: List[I64] = []
+	let strides = List[I64].WithCapacity(ndim)
 	var i: I64 = 0
 	for i < ndim {
 		strides.Push(1)
@@ -64,11 +63,15 @@ def Tensor {
 
 	/// Creates an N-dimensional tensor of `shape` filled with `val`.
 	pub fun Full(shape: List[I64], val: F64) -> Tensor {
-		if shape.Len() == 0 { return Tensor{ shape: []; data: [] } }
-		var sCopy = List[I64].WithCapacity(shape.Len())
+		if shape.Len() == 0 {
+			return Tensor{ shape: []; data: [] }
+		}
+		let sCopy = List[I64].WithCapacity(shape.Len())
 		var total: I64 = 1
 		for d in shape {
-			if d <= 0 { return Tensor{ shape: []; data: [] } }
+			if d <= 0 {
+				return Tensor{ shape: []; data: [] }
+			}
 			sCopy.Push(d)
 			total *= d
 		}
@@ -81,11 +84,11 @@ def Tensor {
 		if data.Len() != total {
 			return .Err(LinalgError.New(.ShapeMismatch, "linalg: data length does not match tensor shape numel"))
 		}
-		var sCopy: List[I64] = []
+		let sCopy = List[I64].WithCapacity(shape.Len())
 		for d in shape {
 			sCopy.Push(d)
 		}
-		var dCopy: List[F64] = []
+		let dCopy = List[F64].WithCapacity(data.Len())
 		for v in data {
 			dCopy.Push(v)
 		}
@@ -104,11 +107,11 @@ def Tensor {
 
 	/// Returns a deep copy of `self`.
 	pub fun Clone(self) -> Tensor {
-		var sCopy: List[I64] = []
+		let sCopy = List[I64].WithCapacity(self.shape.Len())
 		for d in self.shape {
 			sCopy.Push(d)
 		}
-		var dCopy: List[F64] = []
+		let dCopy = List[F64].WithCapacity(self.data.Len())
 		for v in self.data {
 			dCopy.Push(v)
 		}
@@ -117,16 +120,24 @@ def Tensor {
 
 	/// Returns `true` if `self` and `other` have identical shapes and all entries differ by at most `tol`.
 	pub fun ApproxEq(self, other: Tensor, tol: F64) -> Bool {
-		if self.shape.Len() != other.shape.Len() { return false }
+		if self.shape.Len() != other.shape.Len() {
+			return false
+		}
 		var k: I64 = 0
 		for k < self.shape.Len() {
-			if self.shape[k] != other.shape[k] { return false }
+			if self.shape[k] != other.shape[k] {
+				return false
+			}
 			k += 1
 		}
-		if self.data.Len() != other.data.Len() { return false }
+		if self.data.Len() != other.data.Len() {
+			return false
+		}
 		var i: I64 = 0
 		for i < self.data.Len() {
-			if math.Abs(self.data[i] - other.data[i]) > tol { return false }
+			if math.Abs(self.data[i] - other.data[i]) > tol {
+				return false
+			}
 			i += 1
 		}
 		true
@@ -138,7 +149,7 @@ def Tensor {
 			return .Err(LinalgError.New(.InvalidInput, "linalg: Reshape requires at least one dimension"))
 		}
 		let currentNumel = self.Numel()
-		var resolved: List[I64] = []
+		let resolved = List[I64].WithCapacity(newShape.Len())
 		var inferIdx: I64 = -1
 		var knownProd: I64 = 1
 		var i: I64 = 0
@@ -172,7 +183,7 @@ def Tensor {
 			return .Err(LinalgError.New(.ShapeMismatch, "linalg: Reshape numel mismatch"))
 		}
 
-		var dCopy: List[F64] = []
+		let dCopy = List[F64].WithCapacity(self.data.Len())
 		for v in self.data {
 			dCopy.Push(v)
 		}
@@ -213,7 +224,7 @@ def Tensor {
 
 	/// Multiplies every element of `self` by scalar `factor`.
 	pub fun Scale(self, factor: F64) -> Tensor {
-		var sCopy = List[I64].WithCapacity(self.shape.Len())
+		let sCopy = List[I64].WithCapacity(self.shape.Len())
 		sCopy.AppendAll(self.shape)
 		let n = self.data.Len()
 		var out: List[F64] = []
@@ -249,7 +260,7 @@ def Tensor {
 			k += 1
 		}
 
-		var outShape: List[I64] = []
+		let outShape = List[I64].WithCapacity(if ndim > 1 { ndim - 1 } else { 1 })
 		k = 0
 		for k < ndim {
 			if k != ax {
@@ -262,7 +273,7 @@ def Tensor {
 		}
 
 		let outLen = outer * inner
-		var outData = NewF64List(outLen)
+		let outData = NewF64List(outLen)
 
 		var o: I64 = 0
 		for o < outer {
@@ -306,14 +317,22 @@ fun BroadcastBinaryOp(a: Tensor, b: Tensor, isMul: Bool) -> Tensor ! LinalgError
 		return .Err(LinalgError.New(.InvalidInput, "linalg: cannot broadcast empty tensor"))
 	}
 	let rank = math.MaxI64(na, nb)
-	var aPad: List[I64] = []
-	var bPad: List[I64] = []
-	var outShape: List[I64] = []
+	let aPad = List[I64].WithCapacity(rank)
+	let bPad = List[I64].WithCapacity(rank)
+	let outShape = List[I64].WithCapacity(rank)
 
 	var k: I64 = 0
 	for k < rank {
-		let da = if k < rank - na { 1 } else { a.shape[k - (rank - na)] }
-		let db = if k < rank - nb { 1 } else { b.shape[k - (rank - nb)] }
+		let da = if k < rank - na {
+			1
+		} else {
+			a.shape[k - (rank - na)]
+		}
+		let db = if k < rank - nb {
+			1
+		} else {
+			b.shape[k - (rank - nb)]
+		}
 		if da <= 0 || db <= 0 {
 			return .Err(LinalgError.New(.InvalidInput, "linalg: invalid non-positive dimension in broadcast"))
 		}
@@ -328,8 +347,8 @@ fun BroadcastBinaryOp(a: Tensor, b: Tensor, isMul: Bool) -> Tensor ! LinalgError
 
 	let aContig = ComputeStrides(aPad)
 	let bContig = ComputeStrides(bPad)
-	var aStrides: List[I64] = []
-	var bStrides: List[I64] = []
+	let aStrides = List[I64].WithCapacity(rank)
+	let bStrides = List[I64].WithCapacity(rank)
 	k = 0
 	for k < rank {
 		aStrides.Push(if aPad[k] == 1 { 0 } else { aContig[k] })
@@ -338,14 +357,14 @@ fun BroadcastBinaryOp(a: Tensor, b: Tensor, isMul: Bool) -> Tensor ! LinalgError
 	}
 
 	let outNumel = try ComputeNumelChecked(outShape)
-	var coords: List[I64] = []
+	let coords = List[I64].WithCapacity(rank)
 	k = 0
 	for k < rank {
 		coords.Push(0)
 		k += 1
 	}
 
-	var outData = List[F64].WithCapacity(outNumel)
+	let outData = List[F64].WithCapacity(outNumel)
 	var flat: I64 = 0
 	for flat < outNumel {
 		var aOff: I64 = 0
@@ -390,7 +409,9 @@ pub fun BroadcastMul(a: Tensor, b: Tensor) -> Tensor ! LinalgError {
 
 @NoGC
 fun SoftmaxKernel(data: List[F64], var out: List[F64], n: I64) {
-	if n <= 0 || n > data.Len() || n > out.Len() { return }
+	if n <= 0 || n > data.Len() || n > out.Len() {
+		return
+	}
 	fixed (data, out) {
 		// SAFETY: Buffers are pinned, `0 < n <= data.Len(), out.Len()` checked above, and SIMD dispatch runtime-checked.
 		unsafe {
@@ -441,7 +462,9 @@ fun SoftmaxKernel(data: List[F64], var out: List[F64], n: I64) {
 
 @NoGC
 fun VectorScaleInPlaceKernel(var od: List[F64], n: I64, factor: F64) {
-	if n <= 0 || n > od.Len() { return }
+	if n <= 0 || n > od.Len() {
+		return
+	}
 	fixed (od) {
 		// SAFETY: `od` is pinned, `0 < n <= od.Len()` checked above, and SIMD dispatch runtime-checked.
 		unsafe {
@@ -471,7 +494,9 @@ fun VectorScaleInPlaceKernel(var od: List[F64], n: I64, factor: F64) {
 /// Computes numerically stable softmax `exp(v_i - max(v)) / sum_j exp(v_j - max(v))` for `v`.
 pub fun Softmax(v: Vector) -> Vector {
 	let n = v.Len()
-	if n == 0 { return Vector{ data: [] } }
+	if n == 0 {
+		return Vector{ data: [] }
+	}
 	var out = NewUninitF64List(n)
 	SoftmaxKernel(v.data, var out, n)
 	Vector{ data: out }
@@ -479,7 +504,7 @@ pub fun Softmax(v: Vector) -> Vector {
 
 /// Applies `ReLU(x) = max(0, x)` elementwise to an N-dimensional `Tensor`.
 pub fun ReLU(t: Tensor) -> Tensor {
-	var sCopy = List[I64].WithCapacity(t.shape.Len())
+	let sCopy = List[I64].WithCapacity(t.shape.Len())
 	sCopy.AppendAll(t.shape)
 	let n = t.data.Len()
 	var out: List[F64] = []
@@ -493,7 +518,9 @@ pub fun ReLU(t: Tensor) -> Tensor {
 /// Applies `ReLU(x) = max(0, x)` elementwise to a 1D `Vector`.
 pub fun ReLUVector(v: Vector) -> Vector {
 	let n = v.data.Len()
-	if n <= 0 { return Vector{ data: [] } }
+	if n <= 0 {
+		return Vector{ data: [] }
+	}
 	var out = NewUninitF64List(n)
 	VectorReluKernel(var out, v.data, n)
 	Vector{ data: out }

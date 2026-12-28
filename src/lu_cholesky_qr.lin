@@ -1,12 +1,15 @@
-import core.cpu
 import core.math
 import core.simd
 
 @NoGC
 fun LuFactorKernel(var ud: List[F64], var ld: List[F64], var perm: List[I64], n: I64) -> I64 {
-	if n <= 0 { return 1 }
+	if n <= 0 {
+		return 1
+	}
 	let total = n * n
-	if total > ud.Len() || total > ld.Len() || n > perm.Len() { return 1 }
+	if total > ud.Len() || total > ld.Len() || n > perm.Len() {
+		return 1
+	}
 	let use256 = HasSimd256()
 	let use128 = HasSimd128()
 	fixed (ud, ld, perm) {
@@ -103,14 +106,18 @@ fun LuFactorKernel(var ud: List[F64], var ld: List[F64], var perm: List[I64], n:
 
 @NoGC
 fun LuDiagNonSingularKernel(ud: List[F64], n: I64, tol: F64) -> Bool {
-	if n <= 0 || n * n > ud.Len() { return false }
+	if n <= 0 || n * n > ud.Len() {
+		return false
+	}
 	fixed (ud) {
 		// SAFETY: `ud` is pinned and `0 < n * n <= ud.Len()` is checked above.
 		unsafe {
 			let pu = ud.AsPtr()
 			var i: I64 = 0
 			for i < n {
-				if math.Abs(pu[i * n + i]) <= tol { return false }
+				if math.Abs(pu[i * n + i]) <= tol {
+					return false
+				}
 				i += 1
 			}
 			true
@@ -119,8 +126,19 @@ fun LuDiagNonSingularKernel(ud: List[F64], n: I64, tol: F64) -> Bool {
 }
 
 @NoGC
-fun LuSolveMatrixKernel(ld: List[F64], ud: List[F64], perm: List[I64], bd: List[F64], var od: List[F64], var scratch: List[F64], n: I64, nrhs: I64) {
-	if n <= 0 || nrhs <= 0 { return }
+fun LuSolveMatrixKernel(
+	ld: List[F64],
+	ud: List[F64],
+	perm: List[I64],
+	bd: List[F64],
+	var od: List[F64],
+	var scratch: List[F64],
+	n: I64,
+	nrhs: I64,
+) {
+	if n <= 0 || nrhs <= 0 {
+		return
+	}
 	let nn = n * n
 	let nRhs = n * nrhs
 	if nn > ld.Len() || nn > ud.Len() || n > perm.Len() || nRhs > bd.Len() || nRhs > od.Len() || n > scratch.Len() {
@@ -247,14 +265,18 @@ fun LuSolveSingle(lu: LuResult, b: Vector) -> Vector {
 pub fun Det(a: Matrix) -> F64 ! LinalgError {
 	let n = try ValidateSquareMatrix(a, "Det")
 	let scale = a.FrobeniusNorm()
-	if scale == 0.0 { return .Ok(0.0) }
+	if scale == 0.0 {
+		return .Ok(0.0)
+	}
 	let lu = try Lu(a)
 	let tol = 1e-12 * scale
 	var prod = lu.pivotSign as F64
 	var i: I64 = 0
 	for i < n {
 		let diag = lu.u.Get(i, i)
-		if math.Abs(diag) <= tol { return .Ok(0.0) }
+		if math.Abs(diag) <= tol {
+			return .Ok(0.0)
+		}
 		prod *= diag
 		i += 1
 	}
@@ -318,7 +340,9 @@ pub fun Cond(a: Matrix) -> F64 ! LinalgError {
 
 @NoGC
 fun CheckSymmetricKernel(ad: List[F64], n: I64, symTol: F64) -> Bool {
-	if n <= 0 || n * n > ad.Len() { return false }
+	if n <= 0 || n * n > ad.Len() {
+		return false
+	}
 	fixed (ad) {
 		// SAFETY: `ad` is pinned and `0 < n * n <= ad.Len()` is checked above.
 		unsafe {
@@ -328,7 +352,9 @@ fun CheckSymmetricKernel(ad: List[F64], n: I64, symTol: F64) -> Bool {
 				let rBase = r * n
 				var c = r + 1
 				for c < n {
-					if math.Abs(pa[rBase + c] - pa[c * n + r]) > symTol { return false }
+					if math.Abs(pa[rBase + c] - pa[c * n + r]) > symTol {
+						return false
+					}
 					c += 1
 				}
 				r += 1
@@ -340,7 +366,9 @@ fun CheckSymmetricKernel(ad: List[F64], n: I64, symTol: F64) -> Bool {
 
 @NoGC
 fun CholeskyKernel(ad: List[F64], var ld: List[F64], n: I64, pdTol: F64) -> Bool {
-	if n <= 0 || n * n > ad.Len() || n * n > ld.Len() { return false }
+	if n <= 0 || n * n > ad.Len() || n * n > ld.Len() {
+		return false
+	}
 	let use256 = HasSimd256()
 	let use128 = HasSimd128()
 	fixed (ad, ld) {
@@ -367,7 +395,9 @@ fun CholeskyKernel(ad: List[F64], var ld: List[F64], n: I64, pdTol: F64) -> Bool
 					}
 					if i == j {
 						let diag = pa[iBase + i] - sum
-						if diag <= pdTol { return false }
+						if diag <= pdTol {
+							return false
+						}
 						lI[i] = SqrtAcc(diag)
 					} else {
 						let symVal = 0.5 * (pa[iBase + j] + pa[jBase + i])
@@ -407,8 +437,12 @@ pub fun Cholesky(a: Matrix) -> Matrix ! LinalgError {
 
 @NoGC
 fun QrFullKernel(var qd: List[F64], var rd: List[F64], var x: List[F64], m: I64, n: I64) {
-	if m <= 0 || n <= 0 || m < n { return }
-	if m * m > qd.Len() || m * n > rd.Len() || m > x.Len() { return }
+	if m <= 0 || n <= 0 || m < n {
+		return
+	}
+	if m * m > qd.Len() || m * n > rd.Len() || m > x.Len() {
+		return
+	}
 	let use256 = HasSimd256()
 	let use128 = HasSimd128()
 	fixed (qd, rd, x) {

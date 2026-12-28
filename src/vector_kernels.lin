@@ -1,4 +1,3 @@
-import core.cpu
 import core.math
 import core.simd
 
@@ -107,7 +106,9 @@ fun AxpySliceKernel(var yd: List[F64], yOff: I64, xd: List[F64], xOff: I64, n: I
 
 @NoGC
 fun SumKernel(ad: List[F64], n: I64) -> F64 {
-	if n <= 0 || n > ad.Len() { return 0.0 }
+	if n <= 0 || n > ad.Len() {
+		return 0.0
+	}
 	fixed (ad) {
 		// SAFETY: `ad` is pinned and `0 < n <= ad.Len()` is checked above.
 		unsafe {
@@ -133,7 +134,9 @@ fun SumKernel(ad: List[F64], n: I64) -> F64 {
 
 @NoGC
 fun NormL1Kernel(ad: List[F64], n: I64) -> F64 {
-	if n <= 0 || n > ad.Len() { return 0.0 }
+	if n <= 0 || n > ad.Len() {
+		return 0.0
+	}
 	fixed (ad) {
 		// SAFETY: `ad` is pinned and `0 < n <= ad.Len()` is checked above.
 		unsafe {
@@ -151,7 +154,9 @@ fun NormL1Kernel(ad: List[F64], n: I64) -> F64 {
 
 @NoGC
 fun NormInfKernel(ad: List[F64], n: I64) -> F64 {
-	if n <= 0 || n > ad.Len() { return 0.0 }
+	if n <= 0 || n > ad.Len() {
+		return 0.0
+	}
 	fixed (ad) {
 		// SAFETY: `ad` is pinned and `0 < n <= ad.Len()` is checked above.
 		unsafe {
@@ -172,7 +177,9 @@ fun NormInfKernel(ad: List[F64], n: I64) -> F64 {
 
 @NoGC
 fun ArgMaxKernel(ad: List[F64], n: I64) -> I64 {
-	if n <= 0 || n > ad.Len() { return -1 }
+	if n <= 0 || n > ad.Len() {
+		return -1
+	}
 	fixed (ad) {
 		// SAFETY: `ad` is pinned and `0 < n <= ad.Len()` is checked above.
 		unsafe {
@@ -194,7 +201,9 @@ fun ArgMaxKernel(ad: List[F64], n: I64) -> I64 {
 
 @NoGC
 fun VarianceKernel(ad: List[F64], n: I64) -> F64 {
-	if n <= 0 || n > ad.Len() { return 0.0 }
+	if n <= 0 || n > ad.Len() {
+		return 0.0
+	}
 	let mean = SumKernel(ad, n) / n as F64
 	fixed (ad) {
 		// SAFETY: `ad` is pinned and `0 < n <= ad.Len()` is checked above.
@@ -216,7 +225,9 @@ fun VarianceKernel(ad: List[F64], n: I64) -> F64 {
 
 @NoGC
 fun VectorAddScalar(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
 	fixed (od, ad, bd) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
 		unsafe {
@@ -234,7 +245,9 @@ fun VectorAddScalar(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
 
 @NoGC
 fun VectorAddSimd128(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
 	fixed (od, ad, bd) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
 		unsafe {
@@ -256,7 +269,9 @@ fun VectorAddSimd128(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
 
 @NoGC
 fun VectorAddSimd256(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
 	fixed (od, ad, bd) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
 		unsafe {
@@ -278,7 +293,9 @@ fun VectorAddSimd256(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
 
 @NoGC
 fun VectorAddKernel(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
 	fixed (od, ad, bd) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
 		unsafe {
@@ -307,7 +324,9 @@ fun VectorAddKernel(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
 
 @NoGC
 fun VectorSubScalar(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
 	fixed (od, ad, bd) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
 		unsafe {
@@ -325,7 +344,9 @@ fun VectorSubScalar(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
 
 @NoGC
 fun VectorSubSimd128(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
 	fixed (od, ad, bd) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
 		unsafe {
@@ -347,7 +368,9 @@ fun VectorSubSimd128(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
 
 @NoGC
 fun VectorSubSimd256(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
 	fixed (od, ad, bd) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
 		unsafe {
@@ -369,7 +392,9 @@ fun VectorSubSimd256(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
 
 @NoGC
 fun VectorSubKernel(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
 	fixed (od, ad, bd) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
 		unsafe {
@@ -398,7 +423,9 @@ fun VectorSubKernel(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
 
 @NoGC
 fun VectorMulScalar(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
 	fixed (od, ad, bd) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
 		unsafe {
@@ -416,7 +443,9 @@ fun VectorMulScalar(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
 
 @NoGC
 fun VectorMulSimd128(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
 	fixed (od, ad, bd) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
 		unsafe {
@@ -438,7 +467,9 @@ fun VectorMulSimd128(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
 
 @NoGC
 fun VectorMulSimd256(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
 	fixed (od, ad, bd) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
 		unsafe {
@@ -460,7 +491,9 @@ fun VectorMulSimd256(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
 
 @NoGC
 fun VectorMulKernel(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
 	fixed (od, ad, bd) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
 		unsafe {
@@ -489,7 +522,9 @@ fun VectorMulKernel(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
 
 @NoGC
 fun VectorScaleScalar(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
 	fixed (od, ad) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
 		unsafe {
@@ -506,7 +541,9 @@ fun VectorScaleScalar(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
 
 @NoGC
 fun VectorScaleSimd128(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
 	fixed (od, ad) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
 		unsafe {
@@ -528,7 +565,9 @@ fun VectorScaleSimd128(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
 
 @NoGC
 fun VectorScaleSimd256(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
-	if n <= 0 || n > od.Len() || n > ad.Len() { return }
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
 	fixed (od, ad) {
 		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
 		unsafe {

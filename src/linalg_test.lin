@@ -414,7 +414,10 @@ fun TestCholeskyDecomposition(t: ^testing.Test) {
 
 @Test
 fun TestHouseholderQrAndLeastSquares(t: ^testing.Test) {
-	let a = match Matrix.FromRows([[12.0, -51.0, 4.0], [6.0, 167.0, -68.0], [-4.0, 24.0, -41.0], [-1.0, 1.0, 0.0], [2.0, 0.0, 3.0]]) {
+	let a = match Matrix.FromRows([
+		[12.0, -51.0, 4.0], [6.0, 167.0, -68.0], [-4.0, 24.0, -41.0], [-1.0, 1.0, 0.0],
+		[2.0, 0.0, 3.0],
+	]) {
 		.Ok(mat) => mat
 		.Err(_) => Matrix.Zeros(0, 0)
 	}
@@ -500,7 +503,10 @@ fun TestHouseholderQrAndLeastSquares(t: ^testing.Test) {
 @Test
 fun TestThinQrAndLeastSquaresEdgeCases(t: ^testing.Test) {
 	// Tall (overdetermined) 6x3: thin Q is 6x3, R is 3x3 upper triangular with non-negative diagonal.
-	let tall = match Matrix.FromRows([[2.0, -1.0, 0.5], [1.0, 3.0, -2.0], [3.0, 1.0, 4.0], [-2.0, 2.0, 1.0], [0.5, -4.0, 2.0], [1.5, 1.0, -3.0]]) {
+	let tall = match Matrix.FromRows([
+		[2.0, -1.0, 0.5], [1.0, 3.0, -2.0], [3.0, 1.0, 4.0], [-2.0, 2.0, 1.0], [0.5, -4.0, 2.0],
+		[1.5, 1.0, -3.0],
+	]) {
 		.Ok(mat) => mat
 		.Err(_) => Matrix.Zeros(0, 0)
 	}
@@ -614,7 +620,10 @@ fun TestThinQrAndLeastSquaresEdgeCases(t: ^testing.Test) {
 			.(Matrix.Zeros(0, 0), Matrix.Zeros(0, 0))
 		}
 	}
-	t.Assert(zQr.0.ApproxEq(Matrix{ rows: 3; cols: 2; data: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] }, 1e-15), "zero matrix Q is identity slice")
+	t.Assert(
+		zQr.0.ApproxEq(Matrix{ rows: 3; cols: 2; data: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] }, 1e-15),
+		"zero matrix Q is identity slice",
+	)
 	t.Assert(zQr.1.ApproxEq(Matrix.Zeros(2, 2), 1e-15), "zero matrix R is zero")
 	if let .Ok(_) = LstSq(zeros, Vector.New([1.0, 2.0, 3.0])) {
 		t.Fail("expected LstSq to reject zero matrix")
@@ -686,7 +695,10 @@ fun TestJacobiEigenSymmetric(t: ^testing.Test) {
 
 	// Sorted ascending eigenvalues
 	t.Equal(evals.Len(), 4)
-	t.Assert(evals.Get(0) <= evals.Get(1) && evals.Get(1) <= evals.Get(2) && evals.Get(2) <= evals.Get(3), "eigenvalues sorted ascending")
+	t.Assert(
+		evals.Get(0) <= evals.Get(1) && evals.Get(1) <= evals.Get(2) && evals.Get(2) <= evals.Get(3),
+		"eigenvalues sorted ascending",
+	)
 
 	// Trace invariant: sum(lambda) == Trace(A)
 	AssertClose(t, evals.Sum(), sym.Trace(), 1e-11, "sum of eigenvalues equals matrix trace")
@@ -877,7 +889,13 @@ fun TestTensorBroadcastingReductionsAndAiHelpers(t: ^testing.Test) {
 
 	t.Equal(sumLast.shape[0], 2)
 	t.Equal(sumLast.shape[1], 4)
-	AssertClose(t, sumLast.Get([0, 3]), sum3d.Get([0, 3, 0]) + sum3d.Get([0, 3, 1]) + sum3d.Get([0, 3, 2]), 1e-14, "SumAxis(-1)")
+	AssertClose(
+		t,
+		sumLast.Get([0, 3]),
+		sum3d.Get([0, 3, 0]) + sum3d.Get([0, 3, 1]) + sum3d.Get([0, 3, 2]),
+		1e-14,
+		"SumAxis(-1)",
+	)
 
 	// Softmax (shift-invariant on large logits) & ReLU
 	let logits = Vector.New([1000.0, 1001.0, 1002.0])
@@ -1030,7 +1048,7 @@ fun BenchMatMul64(b: ^testing.Bench) {
 	let a = MakeBenchMatrix(64, 64)
 	let c = MakeBenchMatrix(64, 64)
 	b.SetBytes(64 * 64 * 8)
-	b.Iter(() => { b.Keep(MatMul(a, c)) })
+	b.Iter { => b.Keep(MatMul(a, c)) }
 }
 
 @Bench
@@ -1038,14 +1056,14 @@ fun BenchMatMul128(b: ^testing.Bench) {
 	let a = MakeBenchMatrix(128, 128)
 	let c = MakeBenchMatrix(128, 128)
 	b.SetBytes(128 * 128 * 8)
-	b.Iter(() => { b.Keep(MatMul(a, c)) })
+	b.Iter { => b.Keep(MatMul(a, c)) }
 }
 
 @Bench
 fun BenchLu64(b: ^testing.Bench) {
 	let a = MakeBenchMatrix(64, 64)
 	b.SetBytes(64 * 64 * 8)
-	b.Iter(() => { b.Keep(Lu(a)) })
+	b.Iter { => b.Keep(Lu(a)) }
 }
 
 @Bench
@@ -1072,14 +1090,14 @@ fun BenchCholesky64(b: ^testing.Bench) {
 		i += 1
 	}
 	b.SetBytes(64 * 64 * 8)
-	b.Iter(() => { b.Keep(Cholesky(spd)) })
+	b.Iter { => b.Keep(Cholesky(spd)) }
 }
 
 @Bench
 fun BenchTranspose512(b: ^testing.Bench) {
 	let a = MakeBenchMatrix(512, 256)
 	b.SetBytes(512 * 256 * 8)
-	b.Iter(() => { b.Keep(a.Transpose()) })
+	b.Iter { => b.Keep(a.Transpose()) }
 }
 
 @Test
@@ -1412,7 +1430,11 @@ fun TestConditionNumberAndIllConditionedSolve(t: ^testing.Test) {
 	}
 
 	// 3x3 Hilbert matrix is severely ill-conditioned
-	let hilbert = match Matrix.FromRows([[1.0, 1.0 / 2.0, 1.0 / 3.0], [1.0 / 2.0, 1.0 / 3.0, 1.0 / 4.0], [1.0 / 3.0, 1.0 / 4.0, 1.0 / 5.0]]) {
+	let hilbert = match Matrix.FromRows([
+		[1.0, 1.0 / 2.0, 1.0 / 3.0],
+		[1.0 / 2.0, 1.0 / 3.0, 1.0 / 4.0],
+		[1.0 / 3.0, 1.0 / 4.0, 1.0 / 5.0],
+	]) {
 		.Ok(mat) => mat
 		.Err(_) => Matrix.Zeros(0, 0)
 	}
@@ -1733,7 +1755,7 @@ fun TestKernelBoundaryEdges(t: ^testing.Test) {
 // ============================================================================
 
 fun MakeDetList(n: I64, seed: I64, pattern: I64) -> List[F64] {
-	var out = List[F64].WithCapacity(n)
+	let out = List[F64].WithCapacity(n)
 	var i: I64 = 0
 	for i < n {
 		let h = ((i * 73 + seed * 41 + i * i * 3) % 199) as F64 - 99.0
@@ -1742,11 +1764,7 @@ fun MakeDetList(n: I64, seed: I64, pattern: I64) -> List[F64] {
 		} else if pattern == 1 {
 			(h + 0.37) * 0.125
 		} else {
-			if i % 7 == 0 {
-				0.0
-			} else {
-				h * 1.25
-			}
+			if i % 7 == 0 { 0.0 } else { h * 1.25 }
 		}
 		out.Push(val)
 		i += 1
@@ -1775,7 +1793,7 @@ fun NaiveDotAbs(a: List[F64], b: List[F64], n: I64) -> F64 {
 }
 
 fun NaiveMatVec(ad: List[F64], xd: List[F64], m: I64, n: I64) -> List[F64] {
-	var out = List[F64].WithCapacity(m)
+	let out = List[F64].WithCapacity(m)
 	var i: I64 = 0
 	for i < m {
 		var sum = 0.0
@@ -1791,7 +1809,7 @@ fun NaiveMatVec(ad: List[F64], xd: List[F64], m: I64, n: I64) -> List[F64] {
 }
 
 fun NaiveMatMul(ad: List[F64], bd: List[F64], m: I64, kDim: I64, n: I64) -> List[F64] {
-	var out = NewF64List(m * n)
+	let out = NewF64List(m * n)
 	var i: I64 = 0
 	for i < m {
 		var j: I64 = 0
@@ -1839,7 +1857,9 @@ fun ListMaxAbs(a: List[F64], n: I64) -> F64 {
 @Test
 fun TestDifferentialSimdDot(t: ^testing.Test) {
 	// 23 lengths x 3 patterns = 69 differential cases (each verifies F64x4, F64x2, and dispatched).
-	let lengths: List[I64] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 257]
+	let lengths: List[I64] = [
+		0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 257,
+	]
 	var cases: I64 = 0
 	for pat in [0, 1, 2] {
 		for n in lengths {
@@ -1884,7 +1904,7 @@ fun TestDifferentialSimdAxpy(t: ^testing.Test) {
 		for n in lengths {
 			let baseY = MakeDetList(n, 3, 1)
 			let x = MakeDetList(n, 5, 0)
-			var ref = List[F64].WithCapacity(n)
+			let ref = List[F64].WithCapacity(n)
 			var y128 = List[F64].WithCapacity(n)
 			var y256 = List[F64].WithCapacity(n)
 			var yDisp = List[F64].WithCapacity(n)
@@ -1913,7 +1933,7 @@ fun TestDifferentialSimdAxpy(t: ^testing.Test) {
 	let base = MakeDetList(64, 21, 1)
 	let xOff = MakeDetList(64, 34, 0)
 	var yTest = List[F64].WithCapacity(64)
-	var yRef = List[F64].WithCapacity(64)
+	let yRef = List[F64].WithCapacity(64)
 	var idx: I64 = 0
 	for idx < 64 {
 		yTest.Push(base[idx])
@@ -1939,7 +1959,7 @@ fun TestDifferentialSimdElementwiseAndNorm(t: ^testing.Test) {
 		let b = MakeDetList(n, 59, 0)
 
 		// Add
-		var refAdd = NewF64List(n)
+		let refAdd = NewF64List(n)
 		var out128 = NewF64List(n)
 		var out256 = NewF64List(n)
 		var outDisp = NewF64List(n)
@@ -1957,7 +1977,7 @@ fun TestDifferentialSimdElementwiseAndNorm(t: ^testing.Test) {
 		cases += 1
 
 		// Sub
-		var refSub = NewF64List(n)
+		let refSub = NewF64List(n)
 		i = 0
 		for i < n {
 			refSub.Set(i, a[i] - b[i])
@@ -1972,7 +1992,7 @@ fun TestDifferentialSimdElementwiseAndNorm(t: ^testing.Test) {
 		cases += 1
 
 		// Hadamard (Mul)
-		var refMul = NewF64List(n)
+		let refMul = NewF64List(n)
 		i = 0
 		for i < n {
 			refMul.Set(i, a[i] * b[i])
@@ -1988,7 +2008,7 @@ fun TestDifferentialSimdElementwiseAndNorm(t: ^testing.Test) {
 
 		// Scale
 		let factor = -3.25
-		var refScale = NewF64List(n)
+		let refScale = NewF64List(n)
 		i = 0
 		for i < n {
 			refScale.Set(i, a[i] * factor)
@@ -2003,7 +2023,7 @@ fun TestDifferentialSimdElementwiseAndNorm(t: ^testing.Test) {
 		cases += 1
 
 		// ReLU
-		var refRelu = NewF64List(n)
+		let refRelu = NewF64List(n)
 		i = 0
 		for i < n {
 			refRelu.Set(i, if a[i] > 0.0 { a[i] } else { 0.0 })
@@ -2095,9 +2115,15 @@ fun TestDifferentialSimdMatVecAndMatMul(t: ^testing.Test) {
 	t.Equal(mvCases, 16)
 
 	// 24 MatMul shapes spanning 32x32 tile boundaries and vector tails.
-	let mmM: List[I64] = [1, 1, 5, 2, 3, 4, 4, 5, 7, 8, 9, 15, 16, 17, 31, 31, 32, 32, 33, 33, 33, 35, 40, 65]
-	let mmK: List[I64] = [1, 5, 1, 3, 4, 4, 5, 7, 8, 8, 11, 16, 16, 19, 31, 32, 32, 33, 32, 33, 35, 37, 48, 33]
-	let mmN: List[I64] = [1, 1, 5, 4, 5, 4, 6, 3, 9, 8, 13, 17, 16, 23, 31, 33, 32, 31, 32, 33, 37, 33, 36, 65]
+	let mmM: List[I64] = [
+		1, 1, 5, 2, 3, 4, 4, 5, 7, 8, 9, 15, 16, 17, 31, 31, 32, 32, 33, 33, 33, 35, 40, 65,
+	]
+	let mmK: List[I64] = [
+		1, 5, 1, 3, 4, 4, 5, 7, 8, 8, 11, 16, 16, 19, 31, 32, 32, 33, 32, 33, 35, 37, 48, 33,
+	]
+	let mmN: List[I64] = [
+		1, 1, 5, 4, 5, 4, 6, 3, 9, 8, 13, 17, 16, 23, 31, 33, 32, 31, 32, 33, 37, 33, 36, 65,
+	]
 	var mmCases: I64 = 0
 	idx = 0
 	for idx < mmM.Len() {

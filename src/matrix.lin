@@ -1,4 +1,3 @@
-import core.cpu
 import core.math
 import core.simd
 
@@ -10,13 +9,25 @@ unsafe fun MatMulPtrScalar(pa: *F64, pb: *F64, po: *F64, m: I64, kDim: I64, n: I
 		FillF64Ptr(po, m * n, 0.0)
 		var iBlock: I64 = 0
 		for iBlock < m {
-			let iEnd = if iBlock + MATMUL_BLOCK < m { iBlock + MATMUL_BLOCK } else { m }
+			let iEnd = if iBlock + MATMUL_BLOCK < m {
+				iBlock + MATMUL_BLOCK
+			} else {
+				m
+			}
 			var pBlock: I64 = 0
 			for pBlock < kDim {
-				let pEnd = if pBlock + MATMUL_BLOCK < kDim { pBlock + MATMUL_BLOCK } else { kDim }
+				let pEnd = if pBlock + MATMUL_BLOCK < kDim {
+					pBlock + MATMUL_BLOCK
+				} else {
+					kDim
+				}
 				var jBlock: I64 = 0
 				for jBlock < n {
-					let jEnd = if jBlock + MATMUL_BLOCK < n { jBlock + MATMUL_BLOCK } else { n }
+					let jEnd = if jBlock + MATMUL_BLOCK < n {
+						jBlock + MATMUL_BLOCK
+					} else {
+						n
+					}
 					let jLen = jEnd - jBlock
 					var i = iBlock
 					for i < iEnd {
@@ -49,13 +60,25 @@ unsafe fun MatMulPtrSimd128(pa: *F64, pb: *F64, po: *F64, m: I64, kDim: I64, n: 
 		FillF64Ptr(po, m * n, 0.0)
 		var iBlock: I64 = 0
 		for iBlock < m {
-			let iEnd = if iBlock + MATMUL_BLOCK < m { iBlock + MATMUL_BLOCK } else { m }
+			let iEnd = if iBlock + MATMUL_BLOCK < m {
+				iBlock + MATMUL_BLOCK
+			} else {
+				m
+			}
 			var pBlock: I64 = 0
 			for pBlock < kDim {
-				let pEnd = if pBlock + MATMUL_BLOCK < kDim { pBlock + MATMUL_BLOCK } else { kDim }
+				let pEnd = if pBlock + MATMUL_BLOCK < kDim {
+					pBlock + MATMUL_BLOCK
+				} else {
+					kDim
+				}
 				var jBlock: I64 = 0
 				for jBlock < n {
-					let jEnd = if jBlock + MATMUL_BLOCK < n { jBlock + MATMUL_BLOCK } else { n }
+					let jEnd = if jBlock + MATMUL_BLOCK < n {
+						jBlock + MATMUL_BLOCK
+					} else {
+						n
+					}
 					var i = iBlock
 					for i < iEnd {
 						let aRow = pa + i * kDim
@@ -126,13 +149,25 @@ unsafe fun MatMulPtrSimd256(pa: *F64, pb: *F64, po: *F64, m: I64, kDim: I64, n: 
 		FillF64Ptr(po, m * n, 0.0)
 		var iBlock: I64 = 0
 		for iBlock < m {
-			let iEnd = if iBlock + MATMUL_BLOCK < m { iBlock + MATMUL_BLOCK } else { m }
+			let iEnd = if iBlock + MATMUL_BLOCK < m {
+				iBlock + MATMUL_BLOCK
+			} else {
+				m
+			}
 			var pBlock: I64 = 0
 			for pBlock < kDim {
-				let pEnd = if pBlock + MATMUL_BLOCK < kDim { pBlock + MATMUL_BLOCK } else { kDim }
+				let pEnd = if pBlock + MATMUL_BLOCK < kDim {
+					pBlock + MATMUL_BLOCK
+				} else {
+					kDim
+				}
 				var jBlock: I64 = 0
 				for jBlock < n {
-					let jEnd = if jBlock + MATMUL_BLOCK < n { jBlock + MATMUL_BLOCK } else { n }
+					let jEnd = if jBlock + MATMUL_BLOCK < n {
+						jBlock + MATMUL_BLOCK
+					} else {
+						n
+					}
 					var i = iBlock
 					for i < iEnd {
 						let aRow = pa + i * kDim
@@ -178,8 +213,12 @@ unsafe fun MatMulPtrSimd256(pa: *F64, pb: *F64, po: *F64, m: I64, kDim: I64, n: 
 
 @NoGC
 fun MatMulScalar(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim: I64, n: I64) {
-	if m <= 0 || kDim <= 0 || n <= 0 { return }
-	if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() { return }
+	if m <= 0 || kDim <= 0 || n <= 0 {
+		return
+	}
+	if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() {
+		return
+	}
 	fixed (ad, bd, od) {
 		// SAFETY: Buffers are pinned and `m * kDim <= ad.Len()`, `kDim * n <= bd.Len()`, `m * n <= od.Len()` checked above.
 		unsafe {
@@ -190,8 +229,12 @@ fun MatMulScalar(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim: 
 
 @NoGC
 fun MatMulSimd128(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim: I64, n: I64) {
-	if m <= 0 || kDim <= 0 || n <= 0 { return }
-	if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() { return }
+	if m <= 0 || kDim <= 0 || n <= 0 {
+		return
+	}
+	if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() {
+		return
+	}
 	fixed (ad, bd, od) {
 		// SAFETY: Buffers are pinned and `m * kDim <= ad.Len()`, `kDim * n <= bd.Len()`, `m * n <= od.Len()` checked above.
 		unsafe {
@@ -202,8 +245,12 @@ fun MatMulSimd128(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim:
 
 @NoGC
 fun MatMulSimd256(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim: I64, n: I64) {
-	if m <= 0 || kDim <= 0 || n <= 0 { return }
-	if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() { return }
+	if m <= 0 || kDim <= 0 || n <= 0 {
+		return
+	}
+	if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() {
+		return
+	}
 	fixed (ad, bd, od) {
 		// SAFETY: Buffers are pinned and `m * kDim <= ad.Len()`, `kDim * n <= bd.Len()`, `m * n <= od.Len()` checked above.
 		unsafe {
@@ -214,8 +261,12 @@ fun MatMulSimd256(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim:
 
 @NoGC
 fun MatMulKernel(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim: I64, n: I64) {
-	if m <= 0 || kDim <= 0 || n <= 0 { return }
-	if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() { return }
+	if m <= 0 || kDim <= 0 || n <= 0 {
+		return
+	}
+	if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() {
+		return
+	}
 	let use256 = HasSimd256()
 	let use128 = HasSimd128()
 	fixed (ad, bd, od) {
@@ -259,14 +310,18 @@ def Matrix {
 
 	/// Creates an `r x c` matrix filled with `val`.
 	pub fun Full(r: I64, c: I64, val: F64) -> Matrix {
-		if r <= 0 || c <= 0 { return Matrix{ rows: 0; cols: 0; data: [] } }
+		if r <= 0 || c <= 0 {
+			return Matrix{ rows: 0; cols: 0; data: [] }
+		}
 		let total = r * c
 		Matrix{ rows: r; cols: c; data: NewFilledF64(total, val) }
 	}
 
 	/// Creates an `n x n` identity matrix.
 	pub fun Eye(n: I64) -> Matrix {
-		if n <= 0 { return Matrix{ rows: 0; cols: 0; data: [] } }
+		if n <= 0 {
+			return Matrix{ rows: 0; cols: 0; data: [] }
+		}
 		var m = Matrix.Zeros(n, n)
 		var i: I64 = 0
 		for i < n {
@@ -279,7 +334,9 @@ def Matrix {
 	/// Creates an `n x n` diagonal matrix with diagonal entries taken from `v`.
 	pub fun Diag(v: Vector) -> Matrix {
 		let n = v.Len()
-		if n <= 0 { return Matrix{ rows: 0; cols: 0; data: [] } }
+		if n <= 0 {
+			return Matrix{ rows: 0; cols: 0; data: [] }
+		}
 		var m = Matrix.Zeros(n, n)
 		var i: I64 = 0
 		for i < n {
@@ -306,7 +363,7 @@ def Matrix {
 			}
 			i += 1
 		}
-		var out = List[F64].WithCapacity(r * c)
+		let out = List[F64].WithCapacity(r * c)
 		i = 0
 		for i < r {
 			out.AppendSlice(rows[i].AsSlice())
@@ -323,14 +380,14 @@ def Matrix {
 		if values.Len() != r * c {
 			return .Err(LinalgError.New(.ShapeMismatch, "linalg: flat data length does not match rows * cols"))
 		}
-		var out = List[F64].WithCapacity(values.Len())
+		let out = List[F64].WithCapacity(values.Len())
 		out.AppendAll(values)
 		.Ok(Matrix{ rows: r; cols: c; data: out })
 	}
 
 	/// Returns a deep copy of `self`.
 	pub fun Clone(self) -> Matrix {
-		var out: List[F64] = List[F64].WithCapacity(self.data.Len())
+		let out: List[F64] = List[F64].WithCapacity(self.data.Len())
 		out.AppendAll(self.data)
 		Matrix{ rows: self.rows; cols: self.cols; data: out }
 	}
@@ -347,7 +404,9 @@ def Matrix {
 
 	/// Extracts row `r` as a `Vector`.
 	pub fun Row(self, r: I64) -> Vector {
-		if self.rows <= 0 || self.cols <= 0 { return Vector{ data: [] } }
+		if self.rows <= 0 || self.cols <= 0 {
+			return Vector{ data: [] }
+		}
 		var out = NewUninitF64List(self.cols)
 		ExtractRowKernel(self.data, var out, r * self.cols, self.cols)
 		Vector{ data: out }
@@ -355,7 +414,9 @@ def Matrix {
 
 	/// Extracts column `c` as a `Vector`.
 	pub fun Col(self, c: I64) -> Vector {
-		if self.rows <= 0 || self.cols <= 0 { return Vector{ data: [] } }
+		if self.rows <= 0 || self.cols <= 0 {
+			return Vector{ data: [] }
+		}
 		var out = NewUninitF64List(self.rows)
 		ExtractColKernel(self.data, var out, self.rows, self.cols, c)
 		Vector{ data: out }
@@ -369,7 +430,9 @@ def Matrix {
 		let ce = math.ClampI64(c1, cs, self.cols)
 		let nr = re - rs
 		let nc = ce - cs
-		if nr <= 0 || nc <= 0 { return Matrix{ rows: 0; cols: 0; data: [] } }
+		if nr <= 0 || nc <= 0 {
+			return Matrix{ rows: 0; cols: 0; data: [] }
+		}
 		var out = NewUninitF64List(nr * nc)
 		ExtractSliceKernel(self.data, var out, self.cols, rs, re, cs, ce)
 		Matrix{ rows: nr; cols: nc; data: out }
@@ -406,11 +469,17 @@ def Matrix {
 
 	/// Returns `true` if `self` and `other` have identical dimensions and all entries differ by at most `tol`.
 	pub fun ApproxEq(self, other: Matrix, tol: F64) -> Bool {
-		if self.rows != other.rows || self.cols != other.cols { return false }
-		if self.data.Len() != other.data.Len() { return false }
+		if self.rows != other.rows || self.cols != other.cols {
+			return false
+		}
+		if self.data.Len() != other.data.Len() {
+			return false
+		}
 		var i: I64 = 0
 		for i < self.data.Len() {
-			if math.Abs(self.data[i] - other.data[i]) > tol { return false }
+			if math.Abs(self.data[i] - other.data[i]) > tol {
+				return false
+			}
 			i += 1
 		}
 		true
@@ -422,7 +491,9 @@ def Matrix {
 			return .Err(LinalgError.New(.ShapeMismatch, "linalg: matrix shape mismatch in Add"))
 		}
 		let n = self.data.Len()
-		if n <= 0 { return .Ok(Matrix{ rows: self.rows; cols: self.cols; data: [] }) }
+		if n <= 0 {
+			return .Ok(Matrix{ rows: self.rows; cols: self.cols; data: [] })
+		}
 		var out = NewUninitF64List(n)
 		VectorAddKernel(var out, self.data, other.data, n)
 		.Ok(Matrix{ rows: self.rows; cols: self.cols; data: out })
@@ -434,7 +505,9 @@ def Matrix {
 			return .Err(LinalgError.New(.ShapeMismatch, "linalg: matrix shape mismatch in Sub"))
 		}
 		let n = self.data.Len()
-		if n <= 0 { return .Ok(Matrix{ rows: self.rows; cols: self.cols; data: [] }) }
+		if n <= 0 {
+			return .Ok(Matrix{ rows: self.rows; cols: self.cols; data: [] })
+		}
 		var out = NewUninitF64List(n)
 		VectorSubKernel(var out, self.data, other.data, n)
 		.Ok(Matrix{ rows: self.rows; cols: self.cols; data: out })
@@ -443,7 +516,9 @@ def Matrix {
 	/// Multiplies every element of `self` by scalar `factor`.
 	pub fun Scale(self, factor: F64) -> Matrix {
 		let n = self.data.Len()
-		if n <= 0 { return Matrix{ rows: self.rows; cols: self.cols; data: [] } }
+		if n <= 0 {
+			return Matrix{ rows: self.rows; cols: self.cols; data: [] }
+		}
 		var out = NewUninitF64List(n)
 		VectorScaleKernel(var out, self.data, n, factor)
 		Matrix{ rows: self.rows; cols: self.cols; data: out }
@@ -455,7 +530,9 @@ def Matrix {
 			return .Err(LinalgError.New(.ShapeMismatch, "linalg: matrix shape mismatch in Hadamard"))
 		}
 		let n = self.data.Len()
-		if n <= 0 { return .Ok(Matrix{ rows: self.rows; cols: self.cols; data: [] }) }
+		if n <= 0 {
+			return .Ok(Matrix{ rows: self.rows; cols: self.cols; data: [] })
+		}
 		var out = NewUninitF64List(n)
 		VectorMulKernel(var out, self.data, other.data, n)
 		.Ok(Matrix{ rows: self.rows; cols: self.cols; data: out })
@@ -474,7 +551,9 @@ def Matrix {
 	/// Applies `ReLU(x) = max(0, x)` elementwise.
 	pub fun ReLU(self) -> Matrix {
 		let n = self.data.Len()
-		if n <= 0 { return Matrix{ rows: self.rows; cols: self.cols; data: [] } }
+		if n <= 0 {
+			return Matrix{ rows: self.rows; cols: self.cols; data: [] }
+		}
 		var out = NewUninitF64List(n)
 		VectorReluKernel(var out, self.data, n)
 		Matrix{ rows: self.rows; cols: self.cols; data: out }

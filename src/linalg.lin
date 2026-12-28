@@ -31,15 +31,21 @@ fun HasSimd256() -> Bool {
 @NoGC
 @Inline
 fun HasSimd128() -> Bool {
-	BuildTarget.ARCH == .AArch64 && cpu.Has(.Asimd) || BuildTarget.ARCH == .X86_64 && cpu.Has(.Sse42)
+	(BuildTarget.ARCH == .AArch64 && cpu.Has(.Asimd)) || (BuildTarget.ARCH == .X86_64 && cpu.Has(.Sse42))
 }
 
 /// Computes `sqrt(x)` with full IEEE-754 double precision across the entire `F64` exponent range.
 @NoGC
 pub fun SqrtAcc(x: F64) -> F64 {
-	if x <= 0.0 { return 0.0 }
-	if x != x { return x }
-	if x * 0.5 == x { return x }
+	if x <= 0.0 {
+		return 0.0
+	}
+	if x != x {
+		return x
+	}
+	if x * 0.5 == x {
+		return x
+	}
 	var y = x
 	var scale = 1.0
 	for y >= 4.0 {
@@ -54,7 +60,9 @@ pub fun SqrtAcc(x: F64) -> F64 {
 	var i: I64 = 0
 	for i < 12 {
 		let next = 0.5 * (g + y / g)
-		if next == g { break }
+		if next == g {
+			break
+		}
 		g = next
 		i += 1
 	}
@@ -68,8 +76,12 @@ pub fun Hypot(a: F64, b: F64) -> F64 {
 	let mb = math.Abs(b)
 	let hi = math.Max(ma, mb)
 	let lo = math.Min(ma, mb)
-	if hi == 0.0 { return 0.0 }
-	if hi * 0.5 == hi { return hi }
+	if hi == 0.0 {
+		return 0.0
+	}
+	if hi * 0.5 == hi {
+		return hi
+	}
 	let r = lo / hi
 	hi * SqrtAcc(1.0 + r * r)
 }
@@ -160,7 +172,9 @@ unsafe fun SumSqScaledPtrSimd256(pv: *F64, n: I64, invMax: F64) -> F64 {
 
 @NoGC
 fun SumSqScaledScalar(values: List[F64], n: I64, invMax: F64) -> F64 {
-	if n <= 0 || n > values.Len() { return 0.0 }
+	if n <= 0 || n > values.Len() {
+		return 0.0
+	}
 	fixed (values) {
 		// SAFETY: `values` is pinned and `0 < n <= values.Len()` is checked above.
 		unsafe {
@@ -171,7 +185,9 @@ fun SumSqScaledScalar(values: List[F64], n: I64, invMax: F64) -> F64 {
 
 @NoGC
 fun SumSqScaledSimd128(values: List[F64], n: I64, invMax: F64) -> F64 {
-	if n <= 0 || n > values.Len() { return 0.0 }
+	if n <= 0 || n > values.Len() {
+		return 0.0
+	}
 	fixed (values) {
 		// SAFETY: `values` is pinned and `0 < n <= values.Len()` is checked above.
 		unsafe {
@@ -182,7 +198,9 @@ fun SumSqScaledSimd128(values: List[F64], n: I64, invMax: F64) -> F64 {
 
 @NoGC
 fun SumSqScaledSimd256(values: List[F64], n: I64, invMax: F64) -> F64 {
-	if n <= 0 || n > values.Len() { return 0.0 }
+	if n <= 0 || n > values.Len() {
+		return 0.0
+	}
 	fixed (values) {
 		// SAFETY: `values` is pinned and `0 < n <= values.Len()` is checked above.
 		unsafe {
@@ -194,7 +212,9 @@ fun SumSqScaledSimd256(values: List[F64], n: I64, invMax: F64) -> F64 {
 // SAFETY: Caller must guarantee `pv` is valid for reading at least `n` contiguous `F64` elements.
 @NoGC
 unsafe fun ScaledL2NormPtr(pv: *F64, n: I64) -> F64 {
-	if n <= 0 { return 0.0 }
+	if n <= 0 {
+		return 0.0
+	}
 	// SAFETY: `n > 0`, `pv[0..n]` is valid per caller precondition, and SIMD dispatch is runtime-checked.
 	unsafe {
 		// Fast single-pass sum of squares for the normal floating-point range (no overflow,
@@ -245,8 +265,12 @@ unsafe fun ScaledL2NormPtr(pv: *F64, n: I64) -> F64 {
 			}
 			i += 1
 		}
-		if maxAbs == 0.0 { return 0.0 }
-		if maxAbs * 0.5 == maxAbs { return maxAbs }
+		if maxAbs == 0.0 {
+			return 0.0
+		}
+		if maxAbs * 0.5 == maxAbs {
+			return maxAbs
+		}
 		let invMax = 1.0 / maxAbs
 		// Guard against subnormal overflow in 1.0 / maxAbs by falling back to direct division.
 		if invMax * 0.5 == invMax || invMax == 0.0 {
@@ -272,7 +296,9 @@ unsafe fun ScaledL2NormPtr(pv: *F64, n: I64) -> F64 {
 
 @NoGC
 fun ScaledL2NormRange(values: List[F64], n: I64) -> F64 {
-	if n <= 0 || n > values.Len() { return 0.0 }
+	if n <= 0 || n > values.Len() {
+		return 0.0
+	}
 	fixed (values) {
 		// SAFETY: `values` is pinned and `0 < n <= values.Len()` is checked above.
 		unsafe {
@@ -289,7 +315,9 @@ fun ScaledL2Norm(values: List[F64]) -> F64 {
 // SAFETY: Caller must guarantee `p` is uniquely writable for at least `n` contiguous `F64` elements.
 @NoGC
 unsafe fun FillF64Ptr(p: *F64, n: I64, val: F64) {
-	if n <= 0 { return }
+	if n <= 0 {
+		return
+	}
 	// SAFETY: Loop guards keep all SIMD and scalar stores within `p[0..n]`; dispatch is runtime-checked.
 	unsafe {
 		var i: I64 = 0
@@ -329,7 +357,9 @@ unsafe fun FillF64Ptr(p: *F64, n: I64, val: F64) {
 @NoGC
 fun FillF64(var data: List[F64], val: F64) {
 	let n = data.Len()
-	if n <= 0 { return }
+	if n <= 0 {
+		return
+	}
 	fixed (data) {
 		// SAFETY: `data` is pinned and `n == data.Len() > 0` is checked above.
 		unsafe {
@@ -340,8 +370,10 @@ fun FillF64(var data: List[F64], val: F64) {
 
 // Allocates an uninitialized List[F64] of length n. Callers MUST overwrite all n elements before reading.
 fun NewUninitF64List(n: I64) -> List[F64] {
-	if n <= 0 { return [] }
-	var out = List[F64].WithCapacity(n)
+	if n <= 0 {
+		return []
+	}
+	let out = List[F64].WithCapacity(n)
 	// SAFETY: Capacity is at least `n`; `F64` is plain data and callers overwrite all `n` elements before reading.
 	unsafe {
 		out.SetLen(n)
@@ -350,7 +382,9 @@ fun NewUninitF64List(n: I64) -> List[F64] {
 }
 
 fun NewFilledF64(n: I64, val: F64) -> List[F64] {
-	if n <= 0 { return [] }
+	if n <= 0 {
+		return []
+	}
 	var out = NewUninitF64List(n)
 	FillF64(var out, val)
 	out
@@ -361,8 +395,10 @@ fun NewF64List(n: I64) -> List[F64] {
 }
 
 fun NewI64List(n: I64) -> List[I64] {
-	if n <= 0 { return [] }
-	var out = List[I64].WithCapacity(n)
+	if n <= 0 {
+		return []
+	}
+	let out = List[I64].WithCapacity(n)
 	// SAFETY: Capacity is at least `n`; all `n` slots are zero-initialized in the loop immediately below.
 	unsafe {
 		out.SetLen(n)
@@ -382,8 +418,10 @@ fun NewI64List(n: I64) -> List[I64] {
 }
 
 fun NewBoolList(n: I64) -> List[Bool] {
-	if n <= 0 { return [] }
-	var out = List[Bool].WithCapacity(n)
+	if n <= 0 {
+		return []
+	}
+	let out = List[Bool].WithCapacity(n)
 	// SAFETY: Capacity is at least `n`; all `n` slots are initialized to `false` in the loop immediately below.
 	unsafe {
 		out.SetLen(n)
@@ -524,7 +562,9 @@ fun DotSliceSimd256(ad: List[F64], aOff: I64, bd: List[F64], bOff: I64, n: I64) 
 
 @NoGC
 fun DotKernel(ad: List[F64], bd: List[F64], n: I64) -> F64 {
-	if n <= 0 || n > ad.Len() || n > bd.Len() { return 0.0 }
+	if n <= 0 || n > ad.Len() || n > bd.Len() {
+		return 0.0
+	}
 	fixed (ad, bd) {
 		// SAFETY: Buffers are pinned, `0 < n <= ad.Len(), bd.Len()` checked above, and SIMD dispatch is runtime-checked.
 		unsafe {

@@ -196,11 +196,11 @@ def Vector {
 
 	/// Creates values in the half-open interval `[start, stop)` spaced by `step`.
 	pub fun Arange(start: F64, stop: F64, step: F64) -> Vector {
-		if step == 0.0 {
+		if !math.IsFinite(start) || !math.IsFinite(stop) || !math.IsFinite(step) || step == 0.0 {
 			return Vector{ data: [] }
 		}
 		let rawCount = (stop - start) / step
-		if rawCount <= 0.0 {
+		if !math.IsFinite(rawCount) || rawCount <= 0.0 {
 			return Vector{ data: [] }
 		}
 		let rounded = math.Round(rawCount)

@@ -165,6 +165,9 @@ fun NormInfKernel(ad: List[F64], n: I64) -> F64 {
 			var i: I64 = 0
 			for i < n {
 				let a = math.Abs(pa[i])
+				if math.IsNaN(a) {
+					return a
+				}
 				if a > maxAbs {
 					maxAbs = a
 				}

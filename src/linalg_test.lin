@@ -2311,3 +2311,93 @@ fun TestLinalgErrorKinds(t: ^testing.Test) {
 		.Err(e) => t.Assert(e.kind == .Convergence, "EigenSymmetric convergence kind")
 	}
 }
+
+@Test
+fun TestNanInfEmptyAndDimensionMismatchBoundaries(t: ^testing.Test) {
+	let nan = 0.0 / 0.0
+	let posInf = 1.0 / 0.0
+	let negInf = -1.0 / 0.0
+
+	// 1. Vector.Arange with NaN / Inf / zero step returns empty cleanly without trapping
+	t.Equal(Vector.Arange(nan, 10.0, 1.0).Len(), 0)
+	t.Equal(Vector.Arange(0.0, posInf, 1.0).Len(), 0)
+	t.Equal(Vector.Arange(0.0, 10.0, negInf).Len(), 0)
+	t.Equal(Vector.Arange(0.0, 10.0, 0.0).Len(), 0)
+
+	// 2. NormInf propagates NaN instead of silently dropping it
+	let vNan = Vector.New([1.0, nan, 3.0])
+	t.Assert(math.IsNaN(vNan.NormInf()), "NormInf must propagate NaN")
+	t.Assert(math.IsNaN(vNan.Sum()), "Sum must propagate NaN")
+	let vInf = Vector.New([1.0, negInf, 3.0])
+	t.Assert(!math.IsFinite(vInf.NormInf()), "NormInf of Inf vector must be non-finite")
+
+	// 3. Matrix with NaN diagonal fails Inverse / Solve as Singular (never falsely non-singular)
+	let nanMat = t.AssertOk(Matrix.FromRows([[nan, 0.0], [0.0, 1.0]]))
+	match Inverse(nanMat) {
+		.Ok(_) => t.Fail("expected Inverse(NaN matrix) to fail")
+		.Err(e) => t.Assert(e.kind == .Singular, "NaN matrix must fail as Singular")
+	}
+	match Solve(nanMat, Vector.New([1.0, 2.0])) {
+		.Ok(_) => t.Fail("expected Solve(NaN matrix) to fail")
+		.Err(e) => t.Assert(e.kind == .Singular, "Solve on NaN matrix must fail as Singular")
+	}
+
+	// 4. Empty & dimension-mismatch errors
+	let emptyVec = Vector.Zeros(0)
+	t.Equal(emptyVec.Sum(), 0.0)
+	t.Equal(emptyVec.NormL2(), 0.0)
+	t.Equal(emptyVec.ArgMax(), -1)
+	_ = t.AssertErr(emptyVec.Normalize())
+
+	let m2x3 = Matrix.Zeros(2, 3)
+	let m2x2 = Matrix.Eye(2)
+	match MatMul(m2x3, m2x2) {
+		.Ok(_) => t.Fail("expected ShapeMismatch for (2x3)*(2x2)")
+		.Err(e) => t.Assert(e.kind == .ShapeMismatch)
+	}
+	match MatVec(m2x3, Vector.Zeros(2)) {
+		.Ok(_) => t.Fail("expected ShapeMismatch for (2x3)*vec(2)")
+		.Err(e) => t.Assert(e.kind == .ShapeMismatch)
+	}
+	match Det(m2x3) {
+		.Ok(_) => t.Fail("expected ShapeMismatch for Det of non-square matrix")
+		.Err(e) => t.Assert(e.kind == .ShapeMismatch)
+	}
+}
+
+@When(BuildTarget.HAS_THREADS)
+@Test
+fun TestConcurrentMatrixDecompRaceSafety(t: ^testing.Test) {
+	let a = t.AssertOk(Matrix.FromRows([[6.0, 2.0, 1.0, 0.5], [2.0, 5.0, 1.5, 1.0], [1.0, 1.5, 4.5, 0.5], [0.5, 1.0, 0.5, 3.5]]))
+	let b = Vector.New([1.0, 2.0, 3.0, 4.0])
+	let refSol = t.AssertOk(Solve(a, b))
+
+	let tasks: List[Task[Bool]] = []
+	var w: I64 = 0
+	for w < 4 {
+		tasks.Push(spawn {
+			var iter: I64 = 0
+			for iter < 30 {
+				let x = match Solve(a, b) {
+					.Ok(v) => v
+					.Err(_) => return false
+				}
+				if !x.ApproxEq(refSol, 1e-10) {
+					return false
+				}
+				match Cholesky(a) {
+					.Ok(_) => {}
+					.Err(_) => return false
+				}
+				iter += 1
+			}
+			true
+		})
+		w += 1
+	}
+	var i: I64 = 0
+	for i < tasks.Len() {
+		t.Assert(tasks[i].Join())
+		i += 1
+	}
+}

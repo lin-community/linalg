@@ -115,7 +115,8 @@ fun LuDiagNonSingularKernel(ud: List[F64], n: I64, tol: F64) -> Bool {
 			let pu = ud.AsPtr()
 			var i: I64 = 0
 			for i < n {
-				if math.Abs(pu[i * n + i]) <= tol {
+				let d = pu[i * n + i]
+				if !math.IsFinite(d) || math.Abs(d) <= tol {
 					return false
 				}
 				i += 1

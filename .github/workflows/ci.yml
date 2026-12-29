@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,6 +22,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
+      - name: Disable git autocrlf (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
 
       - name: Install Lin (Unix)
@@ -47,8 +53,15 @@ jobs:
       - name: Format check
         run: lin fmt --check .
 
-      - name: Type check
-        run: lin check --deny-warnings .
+      - name: Type check (native)
+        run: lin check --deny-warnings --include-tests .
+
+      - name: Cross-target check (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          lin check --deny-warnings --target x86_64-linux .
+          lin check --deny-warnings --target x86_64-windows .
+          lin check --deny-warnings --target wasm32-wasi .
 
       - name: Run tests
         run: lin test --no-cache -v .
@@ -56,3 +69,17 @@ jobs:
       - name: Race tests
         if: runner.os == 'Linux'
         run: lin test --no-cache --race -v .
+
+      - name: Pure-Lin boundary scan
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -rnE 'import[[:space:]]+(std|core)\.ffi|@Extern|@Link|\bcurl\b|\bstty\b' src/ --include='*.lin' --exclude='*_test.lin'; then
+            echo "ERROR: non-pure construct detected in Pure-Lin package"
+            exit 1
+          fi
+          if grep -rnE '^\s*pure\s*=' lin.toml; then
+            echo "ERROR: lin.toml must not hand-write pure"
+            exit 1
+          fi

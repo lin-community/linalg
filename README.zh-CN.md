@@ -42,7 +42,7 @@
 
 ```toml
 [dependencies]
-"lin-community/linalg" = "0.4.0"
+"lin-community/linalg" = "0.4.1"
 ```
 
 ```bash

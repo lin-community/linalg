@@ -65,6 +65,23 @@ fun FactorHouseholderQrKernel(
 						let pwK = pw + k
 						FillF64Ptr(pwK, colLen, 0.0)
 						var rowOff: I64 = 0
+						if !use256 && use128 {
+							for rowOff + 4 <= subLen {
+								Acc4RowsSimd128Ptr(
+									pwK,
+									pr + (k + rowOff) * n + k,
+									pr + (k + rowOff + 1) * n + k,
+									pr + (k + rowOff + 2) * n + k,
+									pr + (k + rowOff + 3) * n + k,
+									colLen,
+									px[rowOff],
+									px[rowOff + 1],
+									px[rowOff + 2],
+									px[rowOff + 3],
+								)
+								rowOff += 4
+							}
+						}
 						for rowOff < subLen {
 							let rRowPtr = pr + (k + rowOff) * n + k
 							let vx = px[rowOff]
@@ -78,6 +95,23 @@ fun FactorHouseholderQrKernel(
 							rowOff += 1
 						}
 						rowOff = 0
+						if !use256 && use128 {
+							for rowOff + 4 <= subLen {
+								Axpy4RowsSimd128Ptr(
+									pr + (k + rowOff) * n + k,
+									pr + (k + rowOff + 1) * n + k,
+									pr + (k + rowOff + 2) * n + k,
+									pr + (k + rowOff + 3) * n + k,
+									pwK,
+									colLen,
+									-2.0 * px[rowOff],
+									-2.0 * px[rowOff + 1],
+									-2.0 * px[rowOff + 2],
+									-2.0 * px[rowOff + 3],
+								)
+								rowOff += 4
+							}
+						}
 						for rowOff < subLen {
 							let rRowPtr = pr + (k + rowOff) * n + k
 							let negTwoVx = -2.0 * px[rowOff]
@@ -220,23 +254,37 @@ fun ThinQInitKernel(var qData: List[F64], m: I64, n: I64) {
 }
 
 @NoGC
-fun ThinQApplyKernel(var qData: List[F64], rd: List[F64], v0: List[F64], neg: List[Bool], m: I64, n: I64) {
-	if m <= 0 || n <= 0 || m < n || m * n > qData.Len() || m * n > rd.Len() || n > v0.Len() || n > neg.Len() {
+fun ThinQApplyKernel(
+	var qData: List[F64],
+	rd: List[F64],
+	v0: List[F64],
+	neg: List[Bool],
+	var work: List[F64],
+	m: I64,
+	n: I64,
+) {
+	if m <= 0 || n <= 0 || m < n || m * n > qData.Len() || m * n > rd.Len() || n > v0.Len() ||
+			n > neg.Len() || n > work.Len() {
 		return
 	}
-	fixed (qData, rd, v0, neg) {
-		// SAFETY: Buffers are pinned and `m * n <= qData.Len(), rd.Len()`, `n <= v0.Len(), neg.Len()`, `m >= n` checked above.
+	let use256 = HasSimd256()
+	let use128 = HasSimd128()
+	fixed (qData, rd, v0, neg, work) {
+		// SAFETY: Buffers are pinned and `m * n <= qData.Len(), rd.Len()`, `n <= v0.Len(), neg.Len(), work.Len()`, `m >= n` checked above.
 		unsafe {
 			let pq = qData.AsPtr()
 			let pr = rd.AsPtr()
 			let pv0 = v0.AsPtr()
 			let pNeg = neg.AsPtr()
+			let pw = work.AsPtr()
 			var k = n - 1
 			for k >= 0 {
+				let colLen = n - k
+				let pwK = pw + k
 				if pNeg[k] {
-					let qK = pq + k * n
+					let qK = pq + k * n + k
 					var j: I64 = 0
-					for j < n {
+					for j < colLen {
 						qK[j] = -qK[j]
 						j += 1
 					}
@@ -244,24 +292,84 @@ fun ThinQApplyKernel(var qData: List[F64], rd: List[F64], v0: List[F64], neg: Li
 				let vk0 = pv0[k]
 				if vk0 != 0.0 {
 					let subLen = m - k
-					var col: I64 = 0
-					for col < n {
-						var dot = vk0 * pq[k * n + col]
-						var t: I64 = 1
-						for t < subLen {
-							dot += pr[(k + t) * n + k] * pq[(k + t) * n + col]
-							t += 1
+					// Row-major contiguous SIMD reflection on Q[k..m, k..n] (columns 0..k-1 are still identity zeros below row k!)
+					FillF64Ptr(pwK, colLen, 0.0)
+					let qRow0 = pq + k * n + k
+					if use256 {
+						AxpySlicePtrSimd256(pwK, qRow0, colLen, vk0)
+					} else if use128 {
+						AxpySlicePtrSimd128(pwK, qRow0, colLen, vk0)
+					} else {
+						AxpySlicePtrScalar(pwK, qRow0, colLen, vk0)
+					}
+					var t: I64 = 1
+					if !use256 && use128 {
+						for t + 4 <= subLen {
+							Acc4RowsSimd128Ptr(
+								pwK,
+								pq + (k + t) * n + k,
+								pq + (k + t + 1) * n + k,
+								pq + (k + t + 2) * n + k,
+								pq + (k + t + 3) * n + k,
+								colLen,
+								pr[(k + t) * n + k],
+								pr[(k + t + 1) * n + k],
+								pr[(k + t + 2) * n + k],
+								pr[(k + t + 3) * n + k],
+							)
+							t += 4
 						}
-						let twoDot = 2.0 * dot
-						let kIdx = k * n + col
-						pq[kIdx] = pq[kIdx] - twoDot * vk0
-						t = 1
-						for t < subLen {
-							let idx = (k + t) * n + col
-							pq[idx] = pq[idx] - twoDot * pr[(k + t) * n + k]
-							t += 1
+					}
+					for t < subLen {
+						let vt = pr[(k + t) * n + k]
+						let qRow = pq + (k + t) * n + k
+						if use256 {
+							AxpySlicePtrSimd256(pwK, qRow, colLen, vt)
+						} else if use128 {
+							AxpySlicePtrSimd128(pwK, qRow, colLen, vt)
+						} else {
+							AxpySlicePtrScalar(pwK, qRow, colLen, vt)
 						}
-						col += 1
+						t += 1
+					}
+
+					// Q[k..m, k..n] -= 2 * v * w^T using 4-row unrolled SIMD AXPY
+					if use256 {
+						AxpySlicePtrSimd256(qRow0, pwK, colLen, -2.0 * vk0)
+					} else if use128 {
+						AxpySlicePtrSimd128(qRow0, pwK, colLen, -2.0 * vk0)
+					} else {
+						AxpySlicePtrScalar(qRow0, pwK, colLen, -2.0 * vk0)
+					}
+					t = 1
+					if !use256 && use128 {
+						for t + 4 <= subLen {
+							Axpy4RowsSimd128Ptr(
+								pq + (k + t) * n + k,
+								pq + (k + t + 1) * n + k,
+								pq + (k + t + 2) * n + k,
+								pq + (k + t + 3) * n + k,
+								pwK,
+								colLen,
+								-2.0 * pr[(k + t) * n + k],
+								-2.0 * pr[(k + t + 1) * n + k],
+								-2.0 * pr[(k + t + 2) * n + k],
+								-2.0 * pr[(k + t + 3) * n + k],
+							)
+							t += 4
+						}
+					}
+					for t < subLen {
+						let negTwoVt = -2.0 * pr[(k + t) * n + k]
+						let qRow = pq + (k + t) * n + k
+						if use256 {
+							AxpySlicePtrSimd256(qRow, pwK, colLen, negTwoVt)
+						} else if use128 {
+							AxpySlicePtrSimd128(qRow, pwK, colLen, negTwoVt)
+						} else {
+							AxpySlicePtrScalar(qRow, pwK, colLen, negTwoVt)
+						}
+						t += 1
 					}
 				}
 				k -= 1
@@ -275,6 +383,8 @@ fun BackSubUpperKernel(rd: List[F64], b: List[F64], var out: List[F64], n: I64) 
 	if n <= 0 || n * n > rd.Len() || n > b.Len() || n > out.Len() {
 		return
 	}
+	let use256 = HasSimd256()
+	let use128 = HasSimd128()
 	fixed (rd, b, out) {
 		// SAFETY: Buffers are pinned and `n * n <= rd.Len()`, `n <= b.Len(), out.Len()` are checked above.
 		unsafe {
@@ -284,13 +394,23 @@ fun BackSubUpperKernel(rd: List[F64], b: List[F64], var out: List[F64], n: I64) 
 			var row = n - 1
 			for row >= 0 {
 				let rRow = pr + row * n
-				var sum = pb[row]
-				var col = row + 1
-				for col < n {
-					sum -= rRow[col] * po[col]
-					col += 1
+				let tailLen = n - row - 1
+				let dot = if tailLen == 0 {
+					0.0
+				} else if use256 {
+					DotSlicePtrSimd256(rRow + row + 1, po + row + 1, tailLen)
+				} else if use128 {
+					DotSlicePtrSimd128(rRow + row + 1, po + row + 1, tailLen)
+				} else {
+					var s = 0.0
+					var col = row + 1
+					for col < n {
+						s += rRow[col] * po[col]
+						col += 1
+					}
+					s
 				}
-				po[row] = sum / rRow[row]
+				po[row] = (pb[row] - dot) / rRow[row]
 				row -= 1
 			}
 		}
@@ -323,8 +443,9 @@ pub fun Qr(a: Matrix) -> struct(Matrix, Matrix) ! LinalgError {
 	// Thin Q: first n columns of H_0 * S_0 * ... * H_{n-1} * S_{n-1} applied to I_m.
 	// Evaluate right-to-left on the m x n identity slice so no m x m dense Q is ever formed.
 	var qData = NewUninitF64List(m * n)
+	var work = NewF64List(n)
 	ThinQInitKernel(var qData, m, n)
-	ThinQApplyKernel(var qData, rd, factors.v0, factors.neg, m, n)
+	ThinQApplyKernel(var qData, rd, factors.v0, factors.neg, var work, m, n)
 	let qThin = Matrix{ rows: m; cols: n; data: qData }
 	.Ok(.(qThin, rThin))
 }

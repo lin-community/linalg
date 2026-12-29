@@ -70,6 +70,39 @@ fun LuFactorKernel(var ud: List[F64], var ld: List[F64], var perm: List[I64], n:
 					let rem = n - k - 1
 					let pKRest = pu + kRowBase + k + 1
 					var row = k + 1
+					if !use256 && use128 && rem > 0 {
+						for row + 4 <= n {
+							let b0 = row * n
+							let b1 = (row + 1) * n
+							let b2 = (row + 2) * n
+							let b3 = (row + 3) * n
+							let f0 = pu[b0 + k] * invPivot
+							let f1 = pu[b1 + k] * invPivot
+							let f2 = pu[b2 + k] * invPivot
+							let f3 = pu[b3 + k] * invPivot
+							pl[b0 + k] = f0
+							pl[b1 + k] = f1
+							pl[b2 + k] = f2
+							pl[b3 + k] = f3
+							pu[b0 + k] = 0.0
+							pu[b1 + k] = 0.0
+							pu[b2 + k] = 0.0
+							pu[b3 + k] = 0.0
+							Axpy4RowsSimd128Ptr(
+								pu + b0 + k + 1,
+								pu + b1 + k + 1,
+								pu + b2 + k + 1,
+								pu + b3 + k + 1,
+								pKRest,
+								rem,
+								-f0,
+								-f1,
+								-f2,
+								-f3,
+							)
+							row += 4
+						}
+					}
 					for row < n {
 						let rowBase = row * n
 						let factor = pu[rowBase + k] * invPivot
@@ -145,6 +178,8 @@ fun LuSolveMatrixKernel(
 	if nn > ld.Len() || nn > ud.Len() || n > perm.Len() || nRhs > bd.Len() || nRhs > od.Len() || n > scratch.Len() {
 		return
 	}
+	let use256 = HasSimd256()
+	let use128 = HasSimd128()
 	fixed (ld, ud, perm, bd, od, scratch) {
 		// SAFETY: Buffers are pinned and `nn <= ld.Len(), ud.Len()`, `n <= perm.Len(), scratch.Len()`, `nRhs <= bd.Len(), od.Len()` checked above.
 		unsafe {
@@ -160,25 +195,44 @@ fun LuSolveMatrixKernel(
 				for i < n {
 					let lRow = pl + i * n
 					let srcRow = pp[i]
-					var sum = pb[srcRow * nrhs + col]
-					var j: I64 = 0
-					for j < i {
-						sum -= lRow[j] * ps[j]
-						j += 1
+					let dot = if i == 0 {
+						0.0
+					} else if use256 {
+						DotSlicePtrSimd256(lRow, ps, i)
+					} else if use128 {
+						DotSlicePtrSimd128(lRow, ps, i)
+					} else {
+						var s = 0.0
+						var j: I64 = 0
+						for j < i {
+							s += lRow[j] * ps[j]
+							j += 1
+						}
+						s
 					}
-					ps[i] = sum
+					ps[i] = pb[srcRow * nrhs + col] - dot
 					i += 1
 				}
 				var row = n - 1
 				for row >= 0 {
 					let uRow = pu + row * n
-					var sum = ps[row]
-					var j = row + 1
-					for j < n {
-						sum -= uRow[j] * ps[j]
-						j += 1
+					let tailLen = n - row - 1
+					let dot = if tailLen == 0 {
+						0.0
+					} else if use256 {
+						DotSlicePtrSimd256(uRow + row + 1, ps + row + 1, tailLen)
+					} else if use128 {
+						DotSlicePtrSimd128(uRow + row + 1, ps + row + 1, tailLen)
+					} else {
+						var s = 0.0
+						var j = row + 1
+						for j < n {
+							s += uRow[j] * ps[j]
+							j += 1
+						}
+						s
 					}
-					let val = sum / uRow[row]
+					let val = (ps[row] - dot) / uRow[row]
 					ps[row] = val
 					po[row * nrhs + col] = val
 					row -= 1
@@ -377,14 +431,47 @@ fun CholeskyKernel(ad: List[F64], var ld: List[F64], n: I64, pdTol: F64) -> Bool
 		unsafe {
 			let pa = ad.AsPtr()
 			let pl = ld.AsPtr()
-			var i: I64 = 0
-			for i < n {
-				let iBase = i * n
-				let lI = pl + iBase
-				var j: I64 = 0
-				for j <= i {
-					let jBase = j * n
-					let lJ = pl + jBase
+			var j: I64 = 0
+			for j < n {
+				let jBase = j * n
+				let lJ = pl + jBase
+				let diagDot = if j == 0 {
+					0.0
+				} else if use256 {
+					DotSlicePtrSimd256(lJ, lJ, j)
+				} else if use128 {
+					DotSlicePtrSimd128(lJ, lJ, j)
+				} else {
+					DotSlicePtrScalar(lJ, lJ, j)
+				}
+				let diag = pa[jBase + j] - diagDot
+				if diag <= pdTol {
+					return false
+				}
+				let ljj = math.Sqrt(diag)
+				lJ[j] = ljj
+				let invLjj = 1.0 / ljj
+
+				var i = j + 1
+				if !use256 && use128 && j >= 4 {
+					let tmpDots = Array[F64, 4].Zero()
+					let td = tmpDots.AsPtr()
+					for i + 4 <= n {
+						let b0 = i * n
+						let b1 = (i + 1) * n
+						let b2 = (i + 2) * n
+						let b3 = (i + 3) * n
+						MatVec4RowsSimd128Ptr(pl + b0, pl + b1, pl + b2, pl + b3, lJ, j, td)
+						pl[b0 + j] = (0.5 * (pa[b0 + j] + pa[jBase + i]) - td[0]) * invLjj
+						pl[b1 + j] = (0.5 * (pa[b1 + j] + pa[jBase + i + 1]) - td[1]) * invLjj
+						pl[b2 + j] = (0.5 * (pa[b2 + j] + pa[jBase + i + 2]) - td[2]) * invLjj
+						pl[b3 + j] = (0.5 * (pa[b3 + j] + pa[jBase + i + 3]) - td[3]) * invLjj
+						i += 4
+					}
+				}
+				for i < n {
+					let iBase = i * n
+					let lI = pl + iBase
 					let sum = if j == 0 {
 						0.0
 					} else if use256 {
@@ -394,19 +481,11 @@ fun CholeskyKernel(ad: List[F64], var ld: List[F64], n: I64, pdTol: F64) -> Bool
 					} else {
 						DotSlicePtrScalar(lI, lJ, j)
 					}
-					if i == j {
-						let diag = pa[iBase + i] - sum
-						if diag <= pdTol {
-							return false
-						}
-						lI[i] = SqrtAcc(diag)
-					} else {
-						let symVal = 0.5 * (pa[iBase + j] + pa[jBase + i])
-						lI[j] = (symVal - sum) / lJ[j]
-					}
-					j += 1
+					let symVal = 0.5 * (pa[iBase + j] + pa[jBase + i])
+					lI[j] = (symVal - sum) * invLjj
+					i += 1
 				}
-				i += 1
+				j += 1
 			}
 			true
 		}

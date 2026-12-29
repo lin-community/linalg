@@ -18,15 +18,31 @@
 - **结构化错误（`0.3.0+`）**：所有可失败公共 API 均返回 `! LinalgError`（含 `LinalgErrorKind` 与 `message`，实现 `Eq` 与 `ToString`），不再使用裸 `! String`。
 - **N 维张量 `Tensor` 与 AI/ML 辅助**：`Zeros`、`Ones`、`FromData`、`Ndim`、`Numel`、`Reshape`（支持 `-1` 自动推导维度）、`Get`、`Set`、NumPy 风格广播（`BroadcastAdd`、`BroadcastMul`）、按轴归约（`SumAxis`、`MeanAxis`）、`Softmax` 与 `ReLU`。
 
+- **零分配 `*Into` 接口（`0.4.0`）**：`AxpyInto`、`VectorAddInto`、`VectorSubInto`、`VectorScaleInto`、`VectorHadamardInto`、`MatVecInto`、`MatMulInto` 与 `TransposeInto`（对非原地矩阵接口提供别名保护校验）。
+
 ## 性能
 
-核心数值内核（`Dot`、`Axpy`、`MatMul`、`MatVec`、`Transpose`、`LU`、`Cholesky`、`QR`、`Add`、`Sub`、`Hadamard`、`Scale`、`ReLU`、`Softmax`、`L2` 范数）均标注 `@NoGC`，在内部使用带边界检查的 `fixed + unsafe` 指针内核（公共 API 零 `unsafe`），并基于 `core.cpu.Has(...)` 动态分派到 `core.simd.F64x4`（x86_64 AVX2/FMA3）、`core.simd.F64x2`（x86_64 SSE4.2 / AArch64 ASIMD/NEON）或便携标量回退。`MatMul` 采用 32×32 分块加 2×4 SIMD 微内核，`Transpose` 采用 16×16 缓存分块，QR/最小二乘采用行主序 SIMD Householder 因子计算。要求 Lin `>=0.22.0`。
+核心数值内核（`Dot`、`Axpy`、`MatMul`、`MatVec`、`Transpose`、`LU`、`Cholesky`、`QR`、`Add`、`Sub`、`Hadamard`、`Scale`、`ReLU`、`Softmax`、`L2` 范数）均标注 `@NoGC`，在内部使用带边界检查的 `fixed + unsafe` 指针内核（公共 API 零 `unsafe`），并基于 `core.cpu.Has(...)` 动态分派到 `core.simd.F64x4`（x86_64 AVX2/FMA3）、`core.simd.F64x2`（x86_64 SSE4.2 / AArch64 ASIMD/NEON）或便携标量回退。`MatMul` 采用 64×64×64 缓存分块微面板打包与 `4×4` `F64x2` FMA 微内核，`MatVec` / `LU` / `Cholesky` / `QR` 采用 4 行并发 SIMD 面板内核，瘦矩阵 `Qr` 采用行主序连续 SIMD 构造 `Q`。要求 Lin `>=0.22.0-rc.1`。
+
+### 性能基准（Apple M6，`Lin 0.22.0-rc.1 --opt speed`，单线程）
+
+| 基准项 | v0.3.2 | v0.4.0 | v0.4.0（`*Into` 零分配） | 加速比 |
+| --- | ---: | ---: | ---: | ---: |
+| `QR` 瘦分解 `256x128` | 16.04 ms | 1.37 ms | — | **11.7x** |
+| `QR` 瘦分解 `128x64` | 2.28 ms | 0.234 ms | — | **9.7x** |
+| `LU` `128x128` | 0.584 ms | 0.169 ms | — | **3.5x** |
+| `Solve` `128x128` | 0.569 ms | 0.185 ms | — | **3.1x** |
+| `Cholesky` `128x128` | 0.148 ms | 0.065 ms | — | **2.3x** |
+| `MatMul` `256x256` | 3.19 ms | 1.99 ms | 1.77 ms | **1.6x / 1.8x** |
+| `Vector.Add` `256K` | 0.335 ms | 0.247 ms | 0.077 ms | **1.4x / 4.4x** |
+| `MatVec` `512x512` | 0.043 ms | 0.035 ms | 0.033 ms | **1.3x** |
+| `Dot` `256K` | 0.075 ms | 0.071 ms | — | **1.1x** |
 
 ## 安装
 
 ```toml
 [dependencies]
-"lin-community/linalg" = "0.3.1"
+"lin-community/linalg" = "0.4.0"
 ```
 
 ```bash

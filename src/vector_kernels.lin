@@ -8,12 +8,12 @@ unsafe fun AxpySlicePtrSimd128(py: *F64, px: *F64, n: I64, alpha: F64) {
 	unsafe {
 		let va = simd.F64x2.Splat(alpha)
 		var i: I64 = 0
-		for i + 4 <= n {
-			let vy0 = simd.F64x2.Load(py + i)
-			let vy1 = simd.F64x2.Load(py + i + 2)
-			va.Fma(simd.F64x2.Load(px + i), vy0).Store(py + i)
-			va.Fma(simd.F64x2.Load(px + i + 2), vy1).Store(py + i + 2)
-			i += 4
+		for i + 8 <= n {
+			va.Fma(simd.F64x2.Load(px + i), simd.F64x2.Load(py + i)).Store(py + i)
+			va.Fma(simd.F64x2.Load(px + i + 2), simd.F64x2.Load(py + i + 2)).Store(py + i + 2)
+			va.Fma(simd.F64x2.Load(px + i + 4), simd.F64x2.Load(py + i + 4)).Store(py + i + 4)
+			va.Fma(simd.F64x2.Load(px + i + 6), simd.F64x2.Load(py + i + 6)).Store(py + i + 6)
+			i += 8
 		}
 		for i + 2 <= n {
 			va.Fma(simd.F64x2.Load(px + i), simd.F64x2.Load(py + i)).Store(py + i)
@@ -312,6 +312,13 @@ fun VectorAddKernel(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
 					i += 4
 				}
 			} else if HasSimd128() {
+				for i + 8 <= n {
+					simd.F64x2.Load(pa + i).Add(simd.F64x2.Load(pb + i)).Store(po + i)
+					simd.F64x2.Load(pa + i + 2).Add(simd.F64x2.Load(pb + i + 2)).Store(po + i + 2)
+					simd.F64x2.Load(pa + i + 4).Add(simd.F64x2.Load(pb + i + 4)).Store(po + i + 4)
+					simd.F64x2.Load(pa + i + 6).Add(simd.F64x2.Load(pb + i + 6)).Store(po + i + 6)
+					i += 8
+				}
 				for i + 2 <= n {
 					simd.F64x2.Load(pa + i).Add(simd.F64x2.Load(pb + i)).Store(po + i)
 					i += 2
@@ -411,6 +418,13 @@ fun VectorSubKernel(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
 					i += 4
 				}
 			} else if HasSimd128() {
+				for i + 8 <= n {
+					simd.F64x2.Load(pa + i).Sub(simd.F64x2.Load(pb + i)).Store(po + i)
+					simd.F64x2.Load(pa + i + 2).Sub(simd.F64x2.Load(pb + i + 2)).Store(po + i + 2)
+					simd.F64x2.Load(pa + i + 4).Sub(simd.F64x2.Load(pb + i + 4)).Store(po + i + 4)
+					simd.F64x2.Load(pa + i + 6).Sub(simd.F64x2.Load(pb + i + 6)).Store(po + i + 6)
+					i += 8
+				}
 				for i + 2 <= n {
 					simd.F64x2.Load(pa + i).Sub(simd.F64x2.Load(pb + i)).Store(po + i)
 					i += 2
@@ -510,6 +524,13 @@ fun VectorMulKernel(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
 					i += 4
 				}
 			} else if HasSimd128() {
+				for i + 8 <= n {
+					simd.F64x2.Load(pa + i).Mul(simd.F64x2.Load(pb + i)).Store(po + i)
+					simd.F64x2.Load(pa + i + 2).Mul(simd.F64x2.Load(pb + i + 2)).Store(po + i + 2)
+					simd.F64x2.Load(pa + i + 4).Mul(simd.F64x2.Load(pb + i + 4)).Store(po + i + 4)
+					simd.F64x2.Load(pa + i + 6).Mul(simd.F64x2.Load(pb + i + 6)).Store(po + i + 6)
+					i += 8
+				}
 				for i + 2 <= n {
 					simd.F64x2.Load(pa + i).Mul(simd.F64x2.Load(pb + i)).Store(po + i)
 					i += 2

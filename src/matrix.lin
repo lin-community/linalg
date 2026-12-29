@@ -628,7 +628,7 @@ pub fun MatMul(a: Matrix, b: Matrix) -> Matrix ! LinalgError {
 	let kDim = a.cols
 	let n = b.cols
 	var od = NewUninitF64List(m * n)
-	MatMulKernel(a.data, b.data, var od, m, kDim, n)
+	MatMulFast(a.data, b.data, var od, m, kDim, n)
 	.Ok(Matrix{ rows: m; cols: n; data: od })
 }
 

@@ -1,0 +1,168 @@
+//! Zero-allocation `*Into` linear algebra operations (`AxpyInto`, `VectorAddInto`, `VectorSubInto`,
+//! `VectorScaleInto`, `VectorHadamardInto`, `MatVecInto`, `MatMulInto`, `TransposeInto`).
+
+import core.math
+
+fun PadUp4(v: I64) -> I64 {
+	(v + 3) / 4 * 4
+}
+
+/// Runs packed 4x4 `F64x2` GEMM for medium/large matrices when 128-bit SIMD is active without AVX2,
+/// or delegates to `MatMulKernel` for tiny / AVX2 / scalar paths.
+fun MatMulFast(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim: I64, n: I64) {
+	if !HasSimd256() && HasSimd128() && m >= 16 && n >= 16 && kDim >= 16 {
+		let mcMax = PadUp4(math.MinI64(PACKED_TILE_M, m))
+		let ncMax = PadUp4(math.MinI64(PACKED_TILE_N, n))
+		let kcMax = math.MinI64(PACKED_TILE_K, kDim)
+		let packA = NewUninitF64List(mcMax * kcMax)
+		let packB = NewUninitF64List(kcMax * ncMax)
+		fixed (ad, bd, od, packA, packB) {
+			unsafe {
+				MatMulPackedSimd128Ptr(ad.AsPtr(), bd.AsPtr(), od.AsPtr(), m, kDim, n, packA.AsPtr(), packB.AsPtr())
+			}
+		}
+		return
+	}
+	MatMulKernel(ad, bd, var od, m, kDim, n)
+}
+
+/// Zero-allocation AXPY: updates `y[i] += alpha * x[i]` in place.
+pub fun AxpyInto(y: Vector, x: Vector, alpha: F64) -> Unit ! LinalgError {
+	let n = y.Len()
+	if n != x.Len() {
+		return .Err(LinalgError.New(.ShapeMismatch, "linalg: vector length mismatch in AxpyInto"))
+	}
+	if n > 0 && alpha != 0.0 {
+		var yd = y.data
+		AxpySliceKernel(var yd, 0, x.data, 0, n, alpha)
+	}
+	.Ok(.())
+}
+
+/// Zero-allocation vector addition: writes `a + b` into pre-allocated `out` (supports in-place aliasing).
+pub fun VectorAddInto(a: Vector, b: Vector, out: Vector) -> Unit ! LinalgError {
+	let n = a.Len()
+	if n != b.Len() || n != out.Len() {
+		return .Err(LinalgError.New(.ShapeMismatch, "linalg: vector length mismatch in VectorAddInto"))
+	}
+	if n > 0 {
+		var od = out.data
+		VectorAddKernel(var od, a.data, b.data, n)
+	}
+	.Ok(.())
+}
+
+/// Zero-allocation vector subtraction: writes `a - b` into pre-allocated `out` (supports in-place aliasing).
+pub fun VectorSubInto(a: Vector, b: Vector, out: Vector) -> Unit ! LinalgError {
+	let n = a.Len()
+	if n != b.Len() || n != out.Len() {
+		return .Err(LinalgError.New(.ShapeMismatch, "linalg: vector length mismatch in VectorSubInto"))
+	}
+	if n > 0 {
+		var od = out.data
+		VectorSubKernel(var od, a.data, b.data, n)
+	}
+	.Ok(.())
+}
+
+/// Zero-allocation vector scaling: writes `a * factor` into pre-allocated `out` (supports in-place aliasing).
+pub fun VectorScaleInto(a: Vector, factor: F64, out: Vector) -> Unit ! LinalgError {
+	let n = a.Len()
+	if n != out.Len() {
+		return .Err(LinalgError.New(.ShapeMismatch, "linalg: vector length mismatch in VectorScaleInto"))
+	}
+	if n > 0 {
+		var od = out.data
+		VectorScaleKernel(var od, a.data, n, factor)
+	}
+	.Ok(.())
+}
+
+/// Zero-allocation elementwise product: writes `a * b` into pre-allocated `out` (supports in-place aliasing).
+pub fun VectorHadamardInto(a: Vector, b: Vector, out: Vector) -> Unit ! LinalgError {
+	let n = a.Len()
+	if n != b.Len() || n != out.Len() {
+		return .Err(LinalgError.New(.ShapeMismatch, "linalg: vector length mismatch in VectorHadamardInto"))
+	}
+	if n > 0 {
+		var od = out.data
+		VectorMulKernel(var od, a.data, b.data, n)
+	}
+	.Ok(.())
+}
+
+/// Zero-allocation matrix-vector product: writes `a * x` into pre-allocated `out` (must not alias `x`).
+pub fun MatVecInto(a: Matrix, x: Vector, out: Vector) -> Unit ! LinalgError {
+	if a.rows <= 0 || a.cols <= 0 {
+		return .Err(LinalgError.New(.InvalidInput, "linalg: MatVecInto requires a non-empty matrix"))
+	}
+	if a.cols != x.Len() || a.rows != out.Len() {
+		return .Err(LinalgError.New(.ShapeMismatch, "linalg: dimension mismatch in MatVecInto"))
+	}
+	if a.data.Len() != a.rows * a.cols {
+		return .Err(LinalgError.New(.InvalidInput, "linalg: invalid matrix buffer length in MatVecInto"))
+	}
+	var aliased = false
+	fixed (x.data, out.data) {
+		unsafe {
+			aliased = x.data.AsPtr() as USize == out.data.AsPtr() as USize
+		}
+	}
+	if aliased {
+		return .Err(LinalgError.New(.InvalidInput, "linalg: MatVecInto output must not alias input vector"))
+	}
+	var od = out.data
+	MatVecKernel(a.data, x.data, var od, a.rows, a.cols)
+	.Ok(.())
+}
+
+/// Zero-allocation matrix-matrix product: writes `a * b` into pre-allocated `out` (must not alias `a` or `b`).
+pub fun MatMulInto(a: Matrix, b: Matrix, out: Matrix) -> Unit ! LinalgError {
+	if a.rows <= 0 || a.cols <= 0 || b.rows <= 0 || b.cols <= 0 {
+		return .Err(LinalgError.New(.InvalidInput, "linalg: MatMulInto requires non-empty matrices"))
+	}
+	if a.cols != b.rows || out.rows != a.rows || out.cols != b.cols {
+		return .Err(LinalgError.New(.ShapeMismatch, "linalg: dimension mismatch in MatMulInto"))
+	}
+	if a.data.Len() != a.rows * a.cols || b.data.Len() != b.rows * b.cols || out.data.Len() != out.rows * out.cols {
+		return .Err(LinalgError.New(.InvalidInput, "linalg: invalid matrix buffer length in MatMulInto"))
+	}
+	var aliased = false
+	fixed (a.data, b.data, out.data) {
+		unsafe {
+			let po = out.data.AsPtr() as USize
+			aliased = po == a.data.AsPtr() as USize || po == b.data.AsPtr() as USize
+		}
+	}
+	if aliased {
+		return .Err(LinalgError.New(.InvalidInput, "linalg: MatMulInto output must not alias input matrices"))
+	}
+	var od = out.data
+	MatMulFast(a.data, b.data, var od, a.rows, a.cols, b.cols)
+	.Ok(.())
+}
+
+/// Zero-allocation matrix transpose: writes `a^T` into pre-allocated `out` (`a.cols x a.rows`, must not alias `a`).
+pub fun TransposeInto(a: Matrix, out: Matrix) -> Unit ! LinalgError {
+	if a.rows <= 0 || a.cols <= 0 {
+		return .Err(LinalgError.New(.InvalidInput, "linalg: TransposeInto requires a non-empty matrix"))
+	}
+	if out.rows != a.cols || out.cols != a.rows {
+		return .Err(LinalgError.New(.ShapeMismatch, "linalg: dimension mismatch in TransposeInto"))
+	}
+	if a.data.Len() != a.rows * a.cols || out.data.Len() != out.rows * out.cols {
+		return .Err(LinalgError.New(.InvalidInput, "linalg: invalid matrix buffer length in TransposeInto"))
+	}
+	var aliased = false
+	fixed (a.data, out.data) {
+		unsafe {
+			aliased = a.data.AsPtr() as USize == out.data.AsPtr() as USize
+		}
+	}
+	if aliased {
+		return .Err(LinalgError.New(.InvalidInput, "linalg: TransposeInto output must not alias input matrix"))
+	}
+	var od = out.data
+	TransposeKernel(a.data, var od, a.rows, a.cols)
+	.Ok(.())
+}

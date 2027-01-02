@@ -1,0 +1,321 @@
+//! SIMD binary elementwise vector kernels (`Add`, `Sub`, `Mul`).
+
+import core.simd
+
+@NoGC
+fun VectorAddScalar(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
+	fixed (od, ad, bd) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i < n {
+				po[i] = pa[i] + pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorAddSimd128(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
+	fixed (od, ad, bd) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i + 2 <= n {
+				simd.F64x2.Load(pa + i).Add(simd.F64x2.Load(pb + i)).Store(po + i)
+				i += 2
+			}
+			for i < n {
+				po[i] = pa[i] + pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorAddSimd256(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
+	fixed (od, ad, bd) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i + 4 <= n {
+				simd.F64x4.Load(pa + i).Add(simd.F64x4.Load(pb + i)).Store(po + i)
+				i += 4
+			}
+			for i < n {
+				po[i] = pa[i] + pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorAddKernel(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
+	fixed (od, ad, bd) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			if HasSimd256() {
+				for i + 4 <= n {
+					simd.F64x4.Load(pa + i).Add(simd.F64x4.Load(pb + i)).Store(po + i)
+					i += 4
+				}
+			} else if HasSimd128() {
+				for i + 8 <= n {
+					simd.F64x2.Load(pa + i).Add(simd.F64x2.Load(pb + i)).Store(po + i)
+					simd.F64x2.Load(pa + i + 2).Add(simd.F64x2.Load(pb + i + 2)).Store(po + i + 2)
+					simd.F64x2.Load(pa + i + 4).Add(simd.F64x2.Load(pb + i + 4)).Store(po + i + 4)
+					simd.F64x2.Load(pa + i + 6).Add(simd.F64x2.Load(pb + i + 6)).Store(po + i + 6)
+					i += 8
+				}
+				for i + 2 <= n {
+					simd.F64x2.Load(pa + i).Add(simd.F64x2.Load(pb + i)).Store(po + i)
+					i += 2
+				}
+			}
+			for i < n {
+				po[i] = pa[i] + pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorSubScalar(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
+	fixed (od, ad, bd) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i < n {
+				po[i] = pa[i] - pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorSubSimd128(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
+	fixed (od, ad, bd) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i + 2 <= n {
+				simd.F64x2.Load(pa + i).Sub(simd.F64x2.Load(pb + i)).Store(po + i)
+				i += 2
+			}
+			for i < n {
+				po[i] = pa[i] - pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorSubSimd256(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
+	fixed (od, ad, bd) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i + 4 <= n {
+				simd.F64x4.Load(pa + i).Sub(simd.F64x4.Load(pb + i)).Store(po + i)
+				i += 4
+			}
+			for i < n {
+				po[i] = pa[i] - pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorSubKernel(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
+	fixed (od, ad, bd) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			if HasSimd256() {
+				for i + 4 <= n {
+					simd.F64x4.Load(pa + i).Sub(simd.F64x4.Load(pb + i)).Store(po + i)
+					i += 4
+				}
+			} else if HasSimd128() {
+				for i + 8 <= n {
+					simd.F64x2.Load(pa + i).Sub(simd.F64x2.Load(pb + i)).Store(po + i)
+					simd.F64x2.Load(pa + i + 2).Sub(simd.F64x2.Load(pb + i + 2)).Store(po + i + 2)
+					simd.F64x2.Load(pa + i + 4).Sub(simd.F64x2.Load(pb + i + 4)).Store(po + i + 4)
+					simd.F64x2.Load(pa + i + 6).Sub(simd.F64x2.Load(pb + i + 6)).Store(po + i + 6)
+					i += 8
+				}
+				for i + 2 <= n {
+					simd.F64x2.Load(pa + i).Sub(simd.F64x2.Load(pb + i)).Store(po + i)
+					i += 2
+				}
+			}
+			for i < n {
+				po[i] = pa[i] - pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorMulScalar(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
+	fixed (od, ad, bd) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i < n {
+				po[i] = pa[i] * pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorMulSimd128(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
+	fixed (od, ad, bd) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i + 2 <= n {
+				simd.F64x2.Load(pa + i).Mul(simd.F64x2.Load(pb + i)).Store(po + i)
+				i += 2
+			}
+			for i < n {
+				po[i] = pa[i] * pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorMulSimd256(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
+	fixed (od, ad, bd) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			for i + 4 <= n {
+				simd.F64x4.Load(pa + i).Mul(simd.F64x4.Load(pb + i)).Store(po + i)
+				i += 4
+			}
+			for i < n {
+				po[i] = pa[i] * pb[i]
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorMulKernel(var od: List[F64], ad: List[F64], bd: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() || n > bd.Len() {
+		return
+	}
+	fixed (od, ad, bd) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len(), bd.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let pb = bd.AsPtr()
+			var i: I64 = 0
+			if HasSimd256() {
+				for i + 4 <= n {
+					simd.F64x4.Load(pa + i).Mul(simd.F64x4.Load(pb + i)).Store(po + i)
+					i += 4
+				}
+			} else if HasSimd128() {
+				for i + 8 <= n {
+					simd.F64x2.Load(pa + i).Mul(simd.F64x2.Load(pb + i)).Store(po + i)
+					simd.F64x2.Load(pa + i + 2).Mul(simd.F64x2.Load(pb + i + 2)).Store(po + i + 2)
+					simd.F64x2.Load(pa + i + 4).Mul(simd.F64x2.Load(pb + i + 4)).Store(po + i + 4)
+					simd.F64x2.Load(pa + i + 6).Mul(simd.F64x2.Load(pb + i + 6)).Store(po + i + 6)
+					i += 8
+				}
+				for i + 2 <= n {
+					simd.F64x2.Load(pa + i).Mul(simd.F64x2.Load(pb + i)).Store(po + i)
+					i += 2
+				}
+			}
+			for i < n {
+				po[i] = pa[i] * pb[i]
+				i += 1
+			}
+		}
+	}
+}

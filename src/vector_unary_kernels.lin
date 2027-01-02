@@ -1,0 +1,220 @@
+//! SIMD unary elementwise vector kernels (`Scale`, `ReLU`).
+
+import core.math
+import core.simd
+
+@NoGC
+fun VectorScaleScalar(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
+	fixed (od, ad) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			var i: I64 = 0
+			for i < n {
+				po[i] = pa[i] * factor
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorScaleSimd128(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
+	fixed (od, ad) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let vf = simd.F64x2.Splat(factor)
+			var i: I64 = 0
+			for i + 2 <= n {
+				simd.F64x2.Load(pa + i).Mul(vf).Store(po + i)
+				i += 2
+			}
+			for i < n {
+				po[i] = pa[i] * factor
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorScaleSimd256(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
+	fixed (od, ad) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let vf = simd.F64x4.Splat(factor)
+			var i: I64 = 0
+			for i + 4 <= n {
+				simd.F64x4.Load(pa + i).Mul(vf).Store(po + i)
+				i += 4
+			}
+			for i < n {
+				po[i] = pa[i] * factor
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorScaleKernel(var od: List[F64], ad: List[F64], n: I64, factor: F64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
+	fixed (od, ad) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			var i: I64 = 0
+			if HasSimd256() {
+				let vf = simd.F64x4.Splat(factor)
+				for i + 4 <= n {
+					simd.F64x4.Load(pa + i).Mul(vf).Store(po + i)
+					i += 4
+				}
+			} else if HasSimd128() {
+				let vf = simd.F64x2.Splat(factor)
+				for i + 8 <= n {
+					simd.F64x2.Load(pa + i).Mul(vf).Store(po + i)
+					simd.F64x2.Load(pa + i + 2).Mul(vf).Store(po + i + 2)
+					simd.F64x2.Load(pa + i + 4).Mul(vf).Store(po + i + 4)
+					simd.F64x2.Load(pa + i + 6).Mul(vf).Store(po + i + 6)
+					i += 8
+				}
+				for i + 2 <= n {
+					simd.F64x2.Load(pa + i).Mul(vf).Store(po + i)
+					i += 2
+				}
+			}
+			for i < n {
+				po[i] = pa[i] * factor
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorReluScalar(var od: List[F64], ad: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
+	fixed (od, ad) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			var i: I64 = 0
+			for i < n {
+				let v = pa[i]
+				po[i] = if math.IsNaN(v) || v > 0.0 { v } else { 0.0 }
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorReluSimd128(var od: List[F64], ad: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
+	fixed (od, ad) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let zero = simd.F64x2.Zero()
+			var i: I64 = 0
+			for i + 2 <= n {
+				zero.Max(simd.F64x2.Load(pa + i)).Store(po + i)
+				i += 2
+			}
+			for i < n {
+				let v = pa[i]
+				po[i] = if math.IsNaN(v) || v > 0.0 { v } else { 0.0 }
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorReluSimd256(var od: List[F64], ad: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
+	fixed (od, ad) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			let zero = simd.F64x4.Zero()
+			var i: I64 = 0
+			for i + 4 <= n {
+				zero.Max(simd.F64x4.Load(pa + i)).Store(po + i)
+				i += 4
+			}
+			for i < n {
+				let v = pa[i]
+				po[i] = if math.IsNaN(v) || v > 0.0 { v } else { 0.0 }
+				i += 1
+			}
+		}
+	}
+}
+
+@NoGC
+fun VectorReluKernel(var od: List[F64], ad: List[F64], n: I64) {
+	if n <= 0 || n > od.Len() || n > ad.Len() {
+		return
+	}
+	fixed (od, ad) {
+		// SAFETY: Buffers are pinned and `0 < n <= od.Len(), ad.Len()` is checked above.
+		unsafe {
+			let po = od.AsPtr()
+			let pa = ad.AsPtr()
+			var i: I64 = 0
+			if HasSimd256() {
+				let zero = simd.F64x4.Zero()
+				for i + 4 <= n {
+					zero.Max(simd.F64x4.Load(pa + i)).Store(po + i)
+					i += 4
+				}
+			} else if HasSimd128() {
+				let zero = simd.F64x2.Zero()
+				for i + 8 <= n {
+					zero.Max(simd.F64x2.Load(pa + i)).Store(po + i)
+					zero.Max(simd.F64x2.Load(pa + i + 2)).Store(po + i + 2)
+					zero.Max(simd.F64x2.Load(pa + i + 4)).Store(po + i + 4)
+					zero.Max(simd.F64x2.Load(pa + i + 6)).Store(po + i + 6)
+					i += 8
+				}
+				for i + 2 <= n {
+					zero.Max(simd.F64x2.Load(pa + i)).Store(po + i)
+					i += 2
+				}
+			}
+			for i < n {
+				let v = pa[i]
+				po[i] = if math.IsNaN(v) || v > 0.0 { v } else { 0.0 }
+				i += 1
+			}
+		}
+	}
+}

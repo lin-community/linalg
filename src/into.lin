@@ -11,12 +11,16 @@ fun PadUp4(v: I64) -> I64 {
 /// or delegates to `MatMulKernel` for tiny / AVX2 / scalar paths.
 fun MatMulFast(ad: List[F64], bd: List[F64], var od: List[F64], m: I64, kDim: I64, n: I64) {
 	if !HasSimd256() && HasSimd128() && m >= 16 && n >= 16 && kDim >= 16 {
+		if m * kDim > ad.Len() || kDim * n > bd.Len() || m * n > od.Len() {
+			return
+		}
 		let mcMax = PadUp4(math.MinI64(PACKED_TILE_M, m))
 		let ncMax = PadUp4(math.MinI64(PACKED_TILE_N, n))
 		let kcMax = math.MinI64(PACKED_TILE_K, kDim)
 		let packA = NewUninitF64List(mcMax * kcMax)
 		let packB = NewUninitF64List(kcMax * ncMax)
 		fixed (ad, bd, od, packA, packB) {
+			// SAFETY: Buffers are pinned, `m*kDim <= ad.Len()`, `kDim*n <= bd.Len()`, `m*n <= od.Len()` checked above, `packA`/`packB` sized for tiles, and 128-bit SIMD is runtime-checked.
 			unsafe {
 				MatMulPackedSimd128Ptr(ad.AsPtr(), bd.AsPtr(), od.AsPtr(), m, kDim, n, packA.AsPtr(), packB.AsPtr())
 			}
@@ -104,6 +108,7 @@ pub fun MatVecInto(a: Matrix, x: Vector, out: Vector) -> Unit ! LinalgError {
 	}
 	var aliased = false
 	fixed (x.data, out.data) {
+		// SAFETY: Buffers are pinned; raw pointers are only cast to `USize` for alias detection and never dereferenced.
 		unsafe {
 			aliased = x.data.AsPtr() as USize == out.data.AsPtr() as USize
 		}
@@ -129,6 +134,7 @@ pub fun MatMulInto(a: Matrix, b: Matrix, out: Matrix) -> Unit ! LinalgError {
 	}
 	var aliased = false
 	fixed (a.data, b.data, out.data) {
+		// SAFETY: Buffers are pinned; raw pointers are only cast to `USize` for alias detection and never dereferenced.
 		unsafe {
 			let po = out.data.AsPtr() as USize
 			aliased = po == a.data.AsPtr() as USize || po == b.data.AsPtr() as USize
@@ -155,6 +161,7 @@ pub fun TransposeInto(a: Matrix, out: Matrix) -> Unit ! LinalgError {
 	}
 	var aliased = false
 	fixed (a.data, out.data) {
+		// SAFETY: Buffers are pinned; raw pointers are only cast to `USize` for alias detection and never dereferenced.
 		unsafe {
 			aliased = a.data.AsPtr() as USize == out.data.AsPtr() as USize
 		}

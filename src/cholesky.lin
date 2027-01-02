@@ -1,0 +1,121 @@
+//! Cholesky decomposition for symmetric positive-definite matrices (`A = L * L^T`).
+
+import core.math
+
+@NoGC
+fun CheckSymmetricKernel(ad: List[F64], n: I64, symTol: F64) -> Bool {
+	if n <= 0 || n * n > ad.Len() {
+		return false
+	}
+	fixed (ad) {
+		// SAFETY: `ad` is pinned and `0 < n * n <= ad.Len()` is checked above.
+		unsafe {
+			let pa = ad.AsPtr()
+			var r: I64 = 0
+			for r < n {
+				let rBase = r * n
+				var c = r + 1
+				for c < n {
+					if math.Abs(pa[rBase + c] - pa[c * n + r]) > symTol {
+						return false
+					}
+					c += 1
+				}
+				r += 1
+			}
+			true
+		}
+	}
+}
+
+@NoGC
+fun CholeskyKernel(ad: List[F64], var ld: List[F64], n: I64, pdTol: F64) -> Bool {
+	if n <= 0 || n * n > ad.Len() || n * n > ld.Len() {
+		return false
+	}
+	let use256 = HasSimd256()
+	let use128 = HasSimd128()
+	fixed (ad, ld) {
+		// SAFETY: Buffers are pinned, `0 < n * n <= ad.Len(), ld.Len()` checked above, and SIMD dispatch runtime-checked.
+		unsafe {
+			let pa = ad.AsPtr()
+			let pl = ld.AsPtr()
+			var j: I64 = 0
+			for j < n {
+				let jBase = j * n
+				let lJ = pl + jBase
+				let diagDot = if j == 0 {
+					0.0
+				} else if use256 {
+					DotSlicePtrSimd256(lJ, lJ, j)
+				} else if use128 {
+					DotSlicePtrSimd128(lJ, lJ, j)
+				} else {
+					DotSlicePtrScalar(lJ, lJ, j)
+				}
+				let diag = pa[jBase + j] - diagDot
+				if diag <= pdTol {
+					return false
+				}
+				let ljj = math.Sqrt(diag)
+				lJ[j] = ljj
+				let invLjj = 1.0 / ljj
+
+				var i = j + 1
+				if !use256 && use128 && j >= 4 {
+					let tmpDots = Array[F64, 4].Zero()
+					let td = tmpDots.AsPtr()
+					for i + 4 <= n {
+						let b0 = i * n
+						let b1 = (i + 1) * n
+						let b2 = (i + 2) * n
+						let b3 = (i + 3) * n
+						MatVec4RowsSimd128Ptr(pl + b0, pl + b1, pl + b2, pl + b3, lJ, j, td)
+						pl[b0 + j] = (0.5 * (pa[b0 + j] + pa[jBase + i]) - td[0]) * invLjj
+						pl[b1 + j] = (0.5 * (pa[b1 + j] + pa[jBase + i + 1]) - td[1]) * invLjj
+						pl[b2 + j] = (0.5 * (pa[b2 + j] + pa[jBase + i + 2]) - td[2]) * invLjj
+						pl[b3 + j] = (0.5 * (pa[b3 + j] + pa[jBase + i + 3]) - td[3]) * invLjj
+						i += 4
+					}
+				}
+				for i < n {
+					let iBase = i * n
+					let lI = pl + iBase
+					let sum = if j == 0 {
+						0.0
+					} else if use256 {
+						DotSlicePtrSimd256(lI, lJ, j)
+					} else if use128 {
+						DotSlicePtrSimd128(lI, lJ, j)
+					} else {
+						DotSlicePtrScalar(lI, lJ, j)
+					}
+					let symVal = 0.5 * (pa[iBase + j] + pa[jBase + i])
+					lI[j] = (symVal - sum) * invLjj
+					i += 1
+				}
+				j += 1
+			}
+			true
+		}
+	}
+}
+
+/// Computes the lower-triangular Cholesky factor `L` of symmetric positive-definite matrix `a` (`a = L * L^T`).
+pub fun Cholesky(a: Matrix) -> Matrix ! LinalgError {
+	let n = try ValidateSquareMatrix(a, "Cholesky")
+	let scale = a.FrobeniusNorm()
+	if scale == 0.0 {
+		return .Err(LinalgError.New(.NotPositiveDefinite, "linalg: matrix is not positive definite"))
+	}
+	let symTol = 1e-10 * scale
+	if !CheckSymmetricKernel(a.data, n, symTol) {
+		return .Err(LinalgError.New(.NotSymmetric, "linalg: Cholesky requires a symmetric matrix"))
+	}
+	let pdTol = 1e-13 * scale
+	var l = Matrix.Zeros(n, n)
+	if !CholeskyKernel(a.data, var l.data, n, pdTol) {
+		return .Err(LinalgError.New(.NotPositiveDefinite, "linalg: matrix is not positive definite"))
+	}
+	.Ok(l)
+}

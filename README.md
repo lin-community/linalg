@@ -22,27 +22,33 @@ Pure-Lin dense `Vector`, `Matrix`, and N-dimensional `Tensor` linear algebra lib
 
 ## Performance
 
-Hot numeric inner kernels (`Dot`, `Axpy`, `MatMul`, `MatVec`, `Transpose`, `LU`, `Cholesky`, `QR`, `Add`, `Sub`, `Hadamard`, `Scale`, `ReLU`, `Softmax`, and `L2` norms) are annotated `@NoGC`, use private bounds-checked `fixed + unsafe` pointer kernels (zero `unsafe` in any public API), and dispatch dynamically via `core.cpu.Has(...)` to `core.simd.F64x4` (AVX2/FMA3 on x86_64), `core.simd.F64x2` (SSE4.2 on x86_64, ASIMD/NEON on AArch64), or portable scalar fallbacks. `MatMul` uses a packed `4x4` `F64x2` FMA micro-kernel over `64x64x64` cache-blocked panels, `MatVec` / `LU` / `Cholesky` / `QR` use 4-row SIMD panel kernels, and thin `Qr` builds `Q` in row-major contiguous SIMD passes. Requires Lin `>=0.22.0-rc.1`.
+Hot numeric inner kernels (`Dot`, `Axpy`, `MatMul`, `MatVec`, `Transpose`, `LU`, `Cholesky`, `QR`, `Add`, `Sub`, `Hadamard`, `Scale`, `ReLU`, `Softmax`, and `L2` norms) are annotated `@NoGC`, use private bounds-checked `fixed + unsafe` pointer kernels (zero `unsafe` in any public API), and dispatch dynamically via `core.cpu.Has(...)` to `core.simd.F64x4` (AVX2/FMA3 on x86_64), `core.simd.F64x2` (SSE4.2 on x86_64, ASIMD/NEON on AArch64), or portable scalar fallbacks. `MatMul` uses a packed `4x4` `F64x2` FMA micro-kernel over `64x64x64` cache-blocked panels, `MatVec` / `LU` / `Cholesky` / `QR` use 4-row SIMD panel kernels, and thin `Qr` builds `Q` in row-major contiguous SIMD passes. Requires Lin `>=0.22.0`.
 
-### Benchmarks (Apple M6, `Lin 0.22.0-rc.1 --opt speed`, single-threaded)
+### Benchmarks (`v0.4.3`, `aarch64-macos`, `Lin 0.22.0`, `lin bench --opt speed --time 100ms --samples 3 .`)
 
-| Benchmark | v0.3.2 | v0.4.0 | v0.4.0 (`*Into`) | Speedup |
+| Benchmark | Median | Throughput | B/op | allocs/op |
 | --- | ---: | ---: | ---: | ---: |
-| `QR` thin `256x128` | 16.04 ms | 1.37 ms | — | **11.7x** |
-| `QR` thin `128x64` | 2.28 ms | 0.234 ms | — | **9.7x** |
-| `LU` `128x128` | 0.584 ms | 0.169 ms | — | **3.5x** |
-| `Solve` `128x128` | 0.569 ms | 0.185 ms | — | **3.1x** |
-| `Cholesky` `128x128` | 0.148 ms | 0.065 ms | — | **2.3x** |
-| `MatMul` `256x256` | 3.19 ms | 1.99 ms | 1.77 ms | **1.6x / 1.8x** |
-| `Vector.Add` `256K` | 0.335 ms | 0.247 ms | 0.077 ms | **1.4x / 4.4x** |
-| `MatVec` `512x512` | 0.043 ms | 0.035 ms | 0.033 ms | **1.3x** |
-| `Dot` `256K` | 0.075 ms | 0.071 ms | — | **1.1x** |
+| `BenchVectorDot16k` | 2.1 us | 114.13 GB/s | 0 B | 0 |
+| `BenchVectorNormL2_16k` | 4.6 us | 26.50 GB/s | 0 B | 0 |
+| `BenchMatVec128` | 1.8 us | 132.80 GB/s | 1.0 KB | 2 |
+| `BenchMatMul48` | 20.3 us | 81.18 GB/s | 54.1 KB | 6 |
+| `BenchMatMul64` | 41.9 us | 746.0 MB/s | 96.1 KB | 6 |
+| `BenchMatMul128` | 290.9 us | 429.8 MB/s | 192.1 KB | 6 |
+| `BenchTranspose128` | 19.4 us | 6.28 GB/s | 128.0 KB | 2 |
+| `BenchTranspose512` | 155.7 us | 6.27 GB/s | 1.0 MB | 2 |
+| `BenchLu64` | 35.3 us | 884.7 MB/s | 64.6 KB | 6 |
+| `BenchSolve32` | 15.6 us | 1001.0 MB/s | 17.0 KB | 10 |
+| `BenchCholesky32` | 4.8 us | 1.59 GB/s | 8.0 KB | 2 |
+| `BenchCholesky64` | 16.1 us | 1.90 GB/s | 32.0 KB | 2 |
+| `BenchQr64x32` | 62.9 us | 248.5 MB/s | 41.8 KB | 19 |
+| `BenchEigenSymmetric16` | 167.6 us | 11.7 MB/s | 7.0 KB | 38 |
+| `BenchSoftmax4k` | 114.6 us | 272.6 MB/s | 32.0 KB | 2 |
 
 ## Installation
 
 ```toml
 [dependencies]
-"lin-community/linalg" = "0.4.1"
+"lin-community/linalg" = "0.4.3"
 ```
 
 ```bash
@@ -88,7 +94,7 @@ pub fun Main() -> I64 {
 
 	// 4. Softmax & ReLU
 	let probs = linalg.Softmax(linalg.Vector.New([1.0, 2.0, 3.0]))
-	Println("top class = " + I64ToString(probs.ArgMax()) + ", numel = " + I64ToString(out.Numel()) + ", n_eigs = " + I64ToString(eigenvalues.Len()))
+	Println("top class = " + probs.ArgMax().ToString() + ", numel = " + out.Numel().ToString() + ", n_eigs = " + eigenvalues.Len().ToString())
 	0
 }
 ```
